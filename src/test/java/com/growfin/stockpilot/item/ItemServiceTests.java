@@ -1,7 +1,9 @@
 package com.growfin.stockpilot.item;
 
 import com.growfin.stockpilot.error.DuplicateSkuException;
+import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
+import com.growfin.stockpilot.movement.StockMovementRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -26,6 +28,9 @@ class ItemServiceTests {
 
     @Mock
     private ItemRepository itemRepository;
+
+    @Mock
+    private StockMovementRepository movementRepository;
 
     @InjectMocks
     private ItemService itemService;
@@ -106,5 +111,15 @@ class ItemServiceTests {
         itemService.delete(ITEM_ID);
 
         verify(itemRepository).delete(item);
+    }
+
+    @Test
+    void rejectsDeletionWhenAnItemHasMovementHistory() {
+        Item item = new Item("LAP-01", "Laptop", "each", 0L, 1L);
+        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(item));
+        when(movementRepository.existsByItemId(ITEM_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> itemService.delete(ITEM_ID)).isInstanceOf(ItemHasMovementsException.class);
+        verify(itemRepository, never()).delete(any(Item.class));
     }
 }

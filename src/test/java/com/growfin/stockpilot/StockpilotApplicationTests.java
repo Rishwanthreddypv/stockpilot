@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -35,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource("classpath:application-test.properties")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @WithMockUser
 class StockpilotApplicationTests {
 
@@ -56,6 +58,8 @@ class StockpilotApplicationTests {
     // Start each test with an empty items table so test order does not affect its results.
     @BeforeEach
     void clearItems() {
+        jdbcTemplate.update("delete from background_jobs");
+        jdbcTemplate.update("delete from stock_movements");
         itemRepository.deleteAllInBatch();
     }
 
@@ -212,6 +216,8 @@ class StockpilotApplicationTests {
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/other").with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/movements").with(anonymous()).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
         mvc.perform(post(ITEMS).contentType(MediaType.APPLICATION_JSON).content(ITEM_JSON))
                 .andExpect(status().isForbidden());
     }
@@ -221,6 +227,20 @@ class StockpilotApplicationTests {
         mvc.perform(get("/actuator/health").with(anonymous()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    @WithMockUser(username = "employee")
+    void recordsTheAuthenticatedMovementActorOutsideDev() throws Exception {
+        Long id = saveItem("LAP-01", "Laptop", 5L);
+        String request = """
+                {"itemId":%d,"type":"IN","quantity":10,"createdBy":"untrusted"}
+                """.formatted(id);
+
+        mvc.perform(post("/api/movements").with(csrf()).header("Idempotency-Key", "authenticated-employee")
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.createdBy").value("employee"));
     }
 
     private Long saveItem(String sku, String name, long reorderLevel) {

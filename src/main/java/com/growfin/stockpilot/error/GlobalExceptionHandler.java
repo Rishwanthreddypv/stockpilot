@@ -1,5 +1,7 @@
 package com.growfin.stockpilot.error;
 
+import com.growfin.stockpilot.movement.MovementRequest;
+import com.growfin.stockpilot.movement.StockMovement;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,8 +34,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         exception.getBindingResult().getFieldErrors()
                 .forEach(error -> fieldErrors.putIfAbsent(error.getField(), error.getDefaultMessage()));
+        String message = exception.getParameter().getParameterType() == MovementRequest.class
+                ? "Invalid movement request" : "Invalid item request";
         return ResponseEntity.status(status).headers(headers)
-                .body(new ApiError(status.value(), "VALIDATION_ERROR", "Invalid item request", fieldErrors));
+                .body(new ApiError(status.value(), "VALIDATION_ERROR", message, fieldErrors));
     }
 
     // Method validation covers parameters such as page and size. Name each invalid parameter in the response.
@@ -65,6 +69,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return error(HttpStatus.NOT_FOUND, "ITEM_NOT_FOUND", exception.getMessage());
     }
 
+    @ExceptionHandler(MovementNotFoundException.class)
+    ResponseEntity<Object> handleMovementNotFound(MovementNotFoundException exception) {
+        return error(HttpStatus.NOT_FOUND, "MOVEMENT_NOT_FOUND", exception.getMessage());
+    }
+
+    @ExceptionHandler(InvalidMovementRequestException.class)
+    ResponseEntity<Object> handleInvalidMovement(InvalidMovementRequestException exception) {
+        return ResponseEntity.badRequest().body(new ApiError(400, "VALIDATION_ERROR",
+                "Invalid movement request", Map.of(exception.getField(), exception.getMessage())));
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    ResponseEntity<Object> handleIdempotencyConflict(IdempotencyConflictException exception) {
+        return error(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", exception.getMessage());
+    }
+
+    @ExceptionHandler(ItemHasMovementsException.class)
+    ResponseEntity<Object> handleItemHasMovements(ItemHasMovementsException exception) {
+        return error(HttpStatus.CONFLICT, "ITEM_HAS_MOVEMENTS", exception.getMessage());
+    }
+
     // A SKU that is already in use conflicts with stored data, so return HTTP 409.
     @ExceptionHandler(DuplicateSkuException.class)
     ResponseEntity<Object> handleDuplicateSku() {
@@ -73,6 +98,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<Object> handleDatabaseConstraint(DataIntegrityViolationException exception) {
+        // If history appeared after the delete check, report the foreign-key rejection as the same conflict.
+        if (DatabaseConstraint.matches(exception, "23503", StockMovement.ITEM_FOREIGN_KEY)) {
+            return handleItemHasMovements(new ItemHasMovementsException());
+        }
         // Spring wraps database failures. Walk the causes to find Hibernate's PostgreSQL unique violation (23505).
         // The named SKU constraint lets this path return the same 409 as the service check.
         for (Throwable cause = exception.getCause(); cause != null; cause = cause.getCause()) {
