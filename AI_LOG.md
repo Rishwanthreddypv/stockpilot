@@ -58,9 +58,11 @@ The development security exception must remain restricted to local testing. The 
 
 ---
 
-## Entry 2 — To Be Added
+## Entry 2 — Movement requests accepted coerced JSON values
 
-Record the next genuine AI-generated mistake, how it was detected, and the correction.
+The first Milestone 3 implementation rejected decimal quantities but relied on Jackson's defaults for movement types, directions, and text. A focused API test returned 201 for four malformed requests. Numeric ordinals selected a type or direction, and Jackson converted boolean and numeric values into reason or reference text.
+
+Movement enums now accept their names explicitly, and the request DTO checks the original JSON token for text fields. These rules are local to the movement API. The same tests now expect 400 and verify that no movement is written.
 
 ## Entry 3 — To Be Added
 

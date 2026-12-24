@@ -1,7 +1,9 @@
 package com.growfin.stockpilot.item;
 
 import com.growfin.stockpilot.error.DuplicateSkuException;
+import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
+import com.growfin.stockpilot.movement.StockMovementRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -15,10 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class ItemService {
 
     private final ItemRepository itemRepository;
+    private final StockMovementRepository movementRepository;
 
     // Spring passes the repository into this constructor when it creates the service.
-    public ItemService(ItemRepository itemRepository) {
+    public ItemService(ItemRepository itemRepository, StockMovementRepository movementRepository) {
         this.itemRepository = itemRepository;
+        this.movementRepository = movementRepository;
     }
 
     // The write transaction commits on success and rolls back on a runtime exception.
@@ -68,8 +72,12 @@ public class ItemService {
     public void delete(Long id) {
         // Load first so a missing ID produces a 404 through the exception handler.
         Item item = findItem(id);
-        // Add the movement-history check here when StockMovement is implemented.
+        // Any movement status counts as history. The foreign key also protects a concurrent insert.
+        if (movementRepository.existsByItemId(id)) {
+            throw new ItemHasMovementsException();
+        }
         itemRepository.delete(item);
+        itemRepository.flush();
     }
 
     private Item findItem(Long id) {

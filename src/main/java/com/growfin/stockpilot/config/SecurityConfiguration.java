@@ -12,15 +12,15 @@ import static org.springframework.security.config.Customizer.withDefaults;
 @Configuration
 public class SecurityConfiguration {
 
-    // The dev profile makes it possible to try Item CRUD in Postman before adding application authentication.
+    // The dev profile makes it possible to try item and movement requests in Postman before JWT is available.
     @Bean
     @Profile("dev")
     @Order(1)
-    SecurityFilterChain devItemSecurity(HttpSecurity http) {
-        // Spring Security uses the first matching chain. Only item URLs enter this chain,
+    SecurityFilterChain devInventorySecurity(HttpSecurity http) {
+        // Spring Security uses the first matching chain. Only item and movement URLs enter this chain,
         // so allowing anonymous requests and turning off CSRF here applies only to those URLs.
         return http
-                .securityMatcher("/api/items", "/api/items/**")
+                .securityMatcher("/api/items", "/api/items/**", "/api/movements", "/api/movements/**")
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .csrf(csrf -> csrf.disable())
                 .build();
