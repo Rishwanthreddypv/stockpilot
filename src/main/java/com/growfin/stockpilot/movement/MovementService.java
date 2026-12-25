@@ -74,7 +74,7 @@ public class MovementService {
         movementRepository.saveAndFlush(movement);
 
         // The job needs the generated movement ID. Both inserts share the template transaction,
-        // so a failed job insert also rolls back the movement. Only the future worker changes onHand.
+        // so a failed job insert also rolls back the movement. The worker changes onHand in a later transaction.
         jobRepository.saveAndFlush(new BackgroundJob(JobType.PROCESS_MOVEMENT, movement.getId()));
         return new CreationResult(toResponse(movement), true);
     }

@@ -110,6 +110,34 @@ public class StockMovement {
         createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
     }
 
+    public boolean isTerminal() {
+        return status == MovementStatus.COMPLETED || status == MovementStatus.FAILED;
+    }
+
+    public void markProcessing() {
+        if (!isTerminal()) {
+            status = MovementStatus.PROCESSING;
+        }
+    }
+
+    public void returnToPending() {
+        status = MovementStatus.PENDING;
+    }
+
+    public void complete(long balance) {
+        status = MovementStatus.COMPLETED;
+        balanceAfter = balance;
+        processedAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        failureReason = null;
+    }
+
+    public void fail(String reason) {
+        status = MovementStatus.FAILED;
+        balanceAfter = null;
+        failureReason = reason;
+        processedAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+    }
+
     public Long getId() {
         return id;
     }
