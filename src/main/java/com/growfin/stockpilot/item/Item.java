@@ -25,6 +25,7 @@ import java.time.LocalDateTime;
 @Check(name = "ck_items_sku_format", constraints = "sku ~ '^[A-Z0-9-]+$'")
 @Check(name = "ck_items_required_text", constraints = "name ~ '[^[:space:]]' and unit ~ '[^[:space:]]'")
 @Check(name = "ck_items_reorder", constraints = "reorder_level >= 0 and reorder_qty > 0")
+@Check(name = "ck_items_on_hand", constraints = "on_hand >= 0")
 public class Item {
 
     // @Id marks the primary key. IDENTITY lets PostgreSQL generate it when the row is inserted.
@@ -48,7 +49,7 @@ public class Item {
     @Column(nullable = false)
     private Long reorderQty;
 
-    // A new item starts with zero stock. Future stock movements will record changes to that quantity.
+    // A new item starts with zero stock. Only movement processing changes the confirmed balance.
     @Column(nullable = false)
     private Long onHand = 0L;
 
@@ -77,6 +78,14 @@ public class Item {
         this.unit = unit;
         this.reorderLevel = reorderLevel;
         this.reorderQty = reorderQty;
+    }
+
+    // The worker calls this with the balance calculated while the item row is locked.
+    public void applyConfirmedBalance(long balance) {
+        if (balance < 0) {
+            throw new IllegalArgumentException("Confirmed stock cannot be negative");
+        }
+        this.onHand = balance;
     }
 
     // JPA calls this before inserting a new row, so both timestamps start at the same value.
