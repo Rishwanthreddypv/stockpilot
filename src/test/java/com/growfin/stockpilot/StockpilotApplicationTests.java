@@ -59,6 +59,7 @@ class StockpilotApplicationTests {
     @BeforeEach
     void clearItems() {
         jdbcTemplate.update("delete from background_jobs");
+        jdbcTemplate.update("delete from low_stock_alerts");
         jdbcTemplate.update("delete from stock_movements");
         itemRepository.deleteAllInBatch();
     }
@@ -217,6 +218,8 @@ class StockpilotApplicationTests {
         mvc.perform(get("/api/other").with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/movements").with(anonymous()).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/alerts").with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(ITEMS).contentType(MediaType.APPLICATION_JSON).content(ITEM_JSON))
                 .andExpect(status().isForbidden());

@@ -64,6 +64,8 @@ The first Milestone 3 implementation rejected decimal quantities but relied on J
 
 Movement enums now accept their names explicitly, and the request DTO checks the original JSON token for text fields. These rules are local to the movement API. The same tests now expect 400 and verify that no movement is written.
 
-## Entry 3 — To Be Added
+## Entry 3 — SMTP downtime affected inventory health
 
-Record another genuine issue encountered during implementation or testing.
+Adding Spring Boot Mail automatically added an SMTP check to the public health endpoint. The Milestone 5 test run returned 503 from `/actuator/health` when Mailpit was stopped, even though PostgreSQL and the inventory API were available.
+
+Disabled the SMTP health contributor to keep the inventory health check independent of email delivery. Notification jobs still track and retry delivery failures. The existing health test remains part of the regression suite.

@@ -68,6 +68,7 @@ class MovementApiTests {
     @BeforeEach
     void prepareInventory() {
         jobRepository.deleteAllInBatch();
+        jdbc.update("delete from low_stock_alerts");
         movementRepository.deleteAllInBatch();
         itemRepository.deleteAllInBatch();
         itemId = saveItem("LAP-01");
