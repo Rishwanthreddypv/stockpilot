@@ -4,8 +4,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 import static org.springframework.security.config.Customizer.withDefaults;
 
@@ -27,7 +29,17 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    @Profile("dev")
     @Order(2)
+    SecurityFilterChain devAlertHistorySecurity(HttpSecurity http) {
+        return http
+                .securityMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/alerts"))
+                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
+                .build();
+    }
+
+    @Bean
+    @Order(3)
     SecurityFilterChain applicationSecurity(HttpSecurity http) {
         // This chain handles every remaining request. Spring Security keeps CSRF enabled by default.
         return http

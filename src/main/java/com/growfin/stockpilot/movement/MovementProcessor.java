@@ -1,10 +1,12 @@
 package com.growfin.stockpilot.movement;
 
+import com.growfin.stockpilot.alert.LowStockAlertService;
 import com.growfin.stockpilot.item.Item;
 import com.growfin.stockpilot.item.ItemRepository;
 import com.growfin.stockpilot.job.BackgroundJob;
 import com.growfin.stockpilot.job.BackgroundJobRepository;
 import com.growfin.stockpilot.job.JobClaim;
+import com.growfin.stockpilot.job.JobType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,11 +19,14 @@ public class MovementProcessor {
     private final BackgroundJobRepository jobs;
     private final StockMovementRepository movements;
     private final ItemRepository items;
+    private final LowStockAlertService alerts;
 
-    public MovementProcessor(BackgroundJobRepository jobs, StockMovementRepository movements, ItemRepository items) {
+    public MovementProcessor(BackgroundJobRepository jobs, StockMovementRepository movements, ItemRepository items,
+                             LowStockAlertService alerts) {
         this.jobs = jobs;
         this.movements = movements;
         this.items = items;
+        this.alerts = alerts;
     }
 
     // Commit the stock, movement result and job result together. An exception rolls all three back.
@@ -29,7 +34,7 @@ public class MovementProcessor {
     public void process(JobClaim claim) {
         BackgroundJob job = jobs.findForUpdate(claim.jobId()).orElse(null);
         // Check the lease after acquiring the job lock. Recovery skips the row until this transaction finishes.
-        if (job == null || !job.ownsClaim(claim, LocalDateTime.now())) {
+        if (job == null || job.getType() != JobType.PROCESS_MOVEMENT || !job.ownsClaim(claim, LocalDateTime.now())) {
             return;
         }
 
@@ -61,6 +66,7 @@ public class MovementProcessor {
         }
 
         item.applyConfirmedBalance(balance);
+        alerts.updateEpisode(item, true);
         movement.complete(balance);
         job.complete();
     }

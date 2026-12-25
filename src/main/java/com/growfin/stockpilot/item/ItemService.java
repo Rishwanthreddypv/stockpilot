@@ -1,6 +1,8 @@
 package com.growfin.stockpilot.item;
 
+import com.growfin.stockpilot.alert.LowStockAlertService;
 import com.growfin.stockpilot.error.DuplicateSkuException;
+import com.growfin.stockpilot.error.ItemHasAlertsException;
 import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
 import com.growfin.stockpilot.movement.StockMovementRepository;
@@ -18,11 +20,13 @@ public class ItemService {
 
     private final ItemRepository itemRepository;
     private final StockMovementRepository movementRepository;
+    private final LowStockAlertService alerts;
 
     // Spring passes the repository into this constructor when it creates the service.
-    public ItemService(ItemRepository itemRepository, StockMovementRepository movementRepository) {
+    public ItemService(ItemRepository itemRepository, StockMovementRepository movementRepository, LowStockAlertService alerts) {
         this.itemRepository = itemRepository;
         this.movementRepository = movementRepository;
+        this.alerts = alerts;
     }
 
     // The write transaction commits on success and rolls back on a runtime exception.
@@ -56,13 +60,16 @@ public class ItemService {
 
     @Transactional
     public ItemResponse update(Long id, ItemRequest request) {
-        Item item = findItem(id);
+        Item item = itemRepository.findForUpdate(id).orElseThrow(() -> new ItemNotFoundException(id));
         // For item 5, its own SKU is allowed. A SKU held by item 8 is rejected.
         if (itemRepository.existsBySkuAndIdNot(request.sku(), id)) {
             throw new DuplicateSkuException();
         }
         // JPA tracks changes to this loaded item. Updating its details leaves the stock quantity alone.
+        boolean wasLow = item.getOnHand() < item.getReorderLevel();
         item.updateDetails(request.sku(), request.name(), request.unit(), request.reorderLevel(), request.reorderQty());
+        // A configuration edit starts an episode only when it changes the item from normal to low.
+        alerts.updateEpisode(item, !wasLow);
         // Flush before mapping so the update callback can refresh the timestamp when there are changes.
         itemRepository.flush();
         return toResponse(item);
@@ -75,6 +82,9 @@ public class ItemService {
         // Any movement status counts as history. The foreign key also protects a concurrent insert.
         if (movementRepository.existsByItemId(id)) {
             throw new ItemHasMovementsException();
+        }
+        if (alerts.hasHistory(id)) {
+            throw new ItemHasAlertsException();
         }
         itemRepository.delete(item);
         itemRepository.flush();

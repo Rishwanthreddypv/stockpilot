@@ -59,7 +59,7 @@ public class Item {
     @Column(nullable = false)
     private LocalDateTime updatedAt;
 
-    // Reserved for tracking whether a low-stock alert is already active for this item.
+    // One alert has already been registered for this low-stock episode.
     @Column(nullable = false)
     private boolean lowStockActive = false;
 
@@ -127,6 +127,14 @@ public class Item {
 
     public Long getOnHand() {
         return onHand;
+    }
+
+    public boolean isLowStockActive() {
+        return lowStockActive;
+    }
+
+    public void setLowStockActive(boolean active) {
+        lowStockActive = active;
     }
 
     public LocalDateTime getCreatedAt() {

@@ -1,5 +1,6 @@
 package com.growfin.stockpilot.error;
 
+import com.growfin.stockpilot.alert.LowStockAlert;
 import com.growfin.stockpilot.movement.MovementRequest;
 import com.growfin.stockpilot.movement.StockMovement;
 import org.hibernate.exception.ConstraintViolationException;
@@ -90,6 +91,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return error(HttpStatus.CONFLICT, "ITEM_HAS_MOVEMENTS", exception.getMessage());
     }
 
+    @ExceptionHandler(ItemHasAlertsException.class)
+    ResponseEntity<Object> handleItemHasAlerts(ItemHasAlertsException exception) {
+        return error(HttpStatus.CONFLICT, "ITEM_HAS_ALERTS", exception.getMessage());
+    }
+
     // A SKU that is already in use conflicts with stored data, so return HTTP 409.
     @ExceptionHandler(DuplicateSkuException.class)
     ResponseEntity<Object> handleDuplicateSku() {
@@ -98,6 +104,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<Object> handleDatabaseConstraint(DataIntegrityViolationException exception) {
+        if (DatabaseConstraint.matches(exception, "23503", LowStockAlert.ITEM_FOREIGN_KEY)) {
+            return handleItemHasAlerts(new ItemHasAlertsException());
+        }
         // If history appeared after the delete check, report the foreign-key rejection as the same conflict.
         if (DatabaseConstraint.matches(exception, "23503", StockMovement.ITEM_FOREIGN_KEY)) {
             return handleItemHasMovements(new ItemHasMovementsException());

@@ -25,6 +25,11 @@ public interface ItemRepository extends JpaRepository<Item, Long> {
     @Query("select i from Item i where i.id = (select m.item.id from StockMovement m where m.id = :movementId)")
     Optional<Item> findForMovementUpdate(@Param("movementId") Long movementId);
 
+    // Configuration edits take the same item row lock used by the stock worker.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from Item i where i.id = :id")
+    Optional<Item> findForUpdate(@Param("id") Long id);
+
     // JPQL uses Java entity and field names. An empty search matches every item.
     // lower() ignores case and locate() returns a positive position when the text is found.
     // With lowOnly enabled, stock must be below the reorder level. Equality is sufficient stock.

@@ -8,6 +8,8 @@ Milestone 3 records stock movements and queues a durable PostgreSQL job for each
 
 Milestone 4 runs the stock worker and applies accepted movements asynchronously.
 
+Milestone 5 records low-stock alert history and queues email notifications in PostgreSQL.
+
 ## Run the backend
 
 Use JDK 21 and a local PostgreSQL instance. The development configuration expects the database `stockpilot_db` at `localhost:5433` and the database user `postgres`. Create the database if needed, set the database password in your shell, and start Spring Boot.
@@ -21,7 +23,7 @@ $env:DB_PASSWORD = [pscredential]::new('postgres', $databasePassword).GetNetwork
 
 On macOS or Linux, set `DB_PASSWORD` in your shell and run `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev`. The application serves requests at `http://localhost:8082`. Set `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME` if your database uses different connection settings.
 
-With the `dev` profile active, set Postman to **No Auth** for `/api/items`, `/api/movements`, and their subpaths. Write requests to those URLs work without a CSRF token. Other API routes still require authentication, and `GET /actuator/health` is public in every profile.
+With the `dev` profile active, set Postman to **No Auth** for `/api/items`, `/api/movements`, their subpaths, and `GET /api/alerts`. Item and movement writes work without a CSRF token. Other API routes still require authentication, and `GET /actuator/health` is public in every profile.
 
 Omit the profile flag to start with authentication required for all API routes. The default username is `user` and Spring prints its generated password at startup. For authenticated writes, obtain a CSRF token from the hidden `_csrf` field on the generated `GET /logout` page and send it in `X-CSRF-TOKEN` with the same session cookie.
 
@@ -33,7 +35,7 @@ Omit the profile flag to start with authentication required for all API routes. 
 | GET | `/api/items` | Returns a page of items with 200 |
 | GET | `/api/items/{id}` | Returns an item with 200 |
 | PUT | `/api/items/{id}` | Updates item configuration and returns 200 |
-| DELETE | `/api/items/{id}` | Returns 204 if deleted or 409 if the item has movement history |
+| DELETE | `/api/items/{id}` | Returns 204 if deleted or 409 if the item has movement or alert history |
 
 List requests accept `search`, `lowOnly`, `page`, and `size`. Search matches a substring in the SKU or name. The default page is 0 and the default size is 20. Allowed sizes are 1 to 100. Results are sorted by creation time descending, with ID descending as a tie-breaker. A list response has a `content` array and `page` metadata with `size`, `number`, `totalElements`, and `totalPages`.
 
@@ -152,7 +154,7 @@ Anonymous development requests are recorded as `dev-user`. Otherwise `createdBy`
 
 ## Background worker
 
-The application starts the worker by default. The worker polls PostgreSQL for due `PROCESS_MOVEMENT` jobs. A short transaction uses `SELECT ... FOR UPDATE SKIP LOCKED` to claim the earliest available job and skip rows another transaction holds. Claiming increments `attempts` and sets `lease_until`. The attempt number identifies that lease.
+The application starts the worker by default. The worker polls PostgreSQL for due `PROCESS_MOVEMENT` and `SEND_ALERT` jobs. A short transaction uses `SELECT ... FOR UPDATE SKIP LOCKED` to claim the earliest available job of each type and skip locked rows. Claiming increments `attempts` and sets `lease_until`. The attempt number identifies that lease.
 
 The processing transaction locks the job and checks its attempt and lease, then locks the movement and item. It applies the movement to the current confirmed balance and commits the item, movement, and job updates together. A completed movement keeps its original balance and timestamp even if another job references it.
 
@@ -164,10 +166,10 @@ Choose a lease long enough for ordinary claim-to-processing delays. Longer lease
 | --- | --- | --- |
 | `stockpilot.worker.enabled` | `true` | Starts automatic polling |
 | `stockpilot.worker.poll-interval-ms` | `1000` | Delay after each poll |
-| `stockpilot.worker.batch-size` | `10` | Maximum recoveries and maximum processing attempts per poll |
+| `stockpilot.worker.batch-size` | `10` | Maximum recoveries and maximum attempts per job type in each poll |
 | `stockpilot.worker.max-attempts` | `3` | Total attempts per job, including the first (valid range 1–31) |
 | `stockpilot.worker.initial-retry-delay-ms` | `1000` | Starting delay, doubled on later retries and capped at one hour |
-| `stockpilot.worker.lease-duration-ms` | `30000` | Time allowed to begin processing a claimed job |
+| `stockpilot.worker.lease-duration-ms` | `30000` | Claim lifetime. Email delivery and its outcome recording should fit in this window. |
 
 Set `STOCKPILOT_WORKER_ENABLED=false` before startup to pause processing on that instance. The API can still queue jobs. Integration tests disable the scheduler and invoke the worker or its transaction services directly.
 
@@ -190,6 +192,38 @@ JOIN background_jobs j ON j.reference_id = m.id AND j.type = 'PROCESS_MOVEMENT'
 WHERE m.id = :movement_id;
 ```
 
+## Low-stock alerts
+
+Stock is low when `onHand < reorderLevel`. A successful movement that leaves stock low starts an episode if the item has no active episode. Further movements in the same episode leave the existing alert alone. At reorder level 10, balances of 20 → 5 → 3 → 10 → 8 produce two alerts, one at 5 and another at 8. Equality ends the episode.
+
+Item creation and failed movements produce no alerts. A configuration edit starts an episode if its new threshold changes the item from normal to low. Lowering the threshold to or below confirmed stock resets the episode. Configuration edits and stock movements take the same item row lock. A new alert and its `SEND_ALERT` job commit together with the item update. History keeps the SKU, product name, stock, threshold, and suggested reorder quantity as they were when the alert was created.
+
+The email worker prepares the message in a short transaction, sends it without holding database locks, and records `SENT` only after SMTP accepts it. A transient failure leaves the alert `QUEUED` during exponential backoff. Exhausted retries or definite address, authentication, or message preparation errors mark the alert and job `FAILED` with a safe error summary. SMTP availability affects delivery status. The inventory health check remains independent.
+
+Email delivery is at-least-once across the crash window after SMTP acceptance and before the database records `SENT`. A retry can send another copy in that window. Attempts are bounded, so a persistently unavailable provider can still leave the alert failed. A job for an alert already marked `SENT` completes without sending again.
+
+### Start Mailpit and verify in Postman
+
+1. Run `docker compose up -d mailpit`. The Compose service binds SMTP port 1025 and the web inbox on port 8025 to loopback. [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/)
+2. Start the backend with the `dev` profile and automatic polling enabled. In Postman, use **No Auth**.
+3. Create an item with reorder level 10 and reorder quantity 30. Submit an `IN` movement of 20 and wait for completion. Submit an `OUT` movement of 15 with a different idempotency key.
+4. Poll `GET /api/alerts?itemId=<id>` for `SENT`. Open the [local Mailpit inbox](http://localhost:8025) and verify the message includes the SKU, stock 5, reorder level 10, and suggested reorder quantity 30.
+
+| Setting | Local default |
+| --- | --- |
+| `SPRING_MAIL_HOST` | `localhost` |
+| `SPRING_MAIL_PORT` | `1025` |
+| `STOCKPILOT_ALERT_FROM` | `stockpilot@example.test` |
+| `STOCKPILOT_ALERT_RECIPIENT` | `inventory@example.test` |
+
+Mailpit captures mail locally. Its SMTP connection uses no login. When configuring another SMTP host, provide `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD` through the environment and supply the appropriate `spring.mail.properties[mail.smtp.auth]` and `spring.mail.properties[mail.smtp.starttls.enable]` settings. The local connection, read, and write timeouts default to 3 seconds each. [Spring Boot email configuration](https://docs.spring.io/spring-boot/reference/io/email.html)
+
+### Alert history
+
+`GET /api/alerts` returns the same paginated shape as item and movement history. It supports optional `itemId`, `status`, `channel`, `page`, and `size` filters, defaults to page 0 and size 20, and allows up to 100 rows per page. Newest creation time and ID come first. For example, use `/api/alerts?itemId=1&status=SENT&channel=EMAIL&page=0&size=20`.
+
+The response includes snapshots, delivery status, and a safe error summary. Recipient addresses stay out of the API. Outside the `dev` profile, authentication is required.
+
 ## Run the tests and build
 
 The unit tests use JUnit and Mockito. The integration tests use a dedicated PostgreSQL database named `stockpilot_test` and keep the security filters enabled for MockMvc. They exercise concurrent job claims, stock locking, retries, expired leases, and rollback at commit. The integration tests create and drop their tables. Use a disposable database.
@@ -203,4 +237,4 @@ For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TE
 
 ## Deferred work
 
-The worker processes `PROCESS_MOVEMENT` jobs only. Low-stock alerts, `SEND_ALERT` processing, and email belong to Milestone 5. JWT authentication and manager authorization for adjustments are also deferred.
+EMAIL is the supported delivery channel. SLACK is reserved for future delivery. JWT authentication, role-based authorization, and live UI updates are deferred.

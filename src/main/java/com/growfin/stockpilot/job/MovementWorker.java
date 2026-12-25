@@ -1,5 +1,6 @@
 package com.growfin.stockpilot.job;
 
+import com.growfin.stockpilot.alert.AlertDeliveryService;
 import com.growfin.stockpilot.movement.MovementProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,42 +13,56 @@ public class MovementWorker {
 
     private final MovementJobQueue queue;
     private final MovementProcessor processor;
+    private final AlertDeliveryService delivery;
     private final WorkerSettings settings;
 
-    public MovementWorker(MovementJobQueue queue, MovementProcessor processor, WorkerSettings settings) {
+    public MovementWorker(MovementJobQueue queue, MovementProcessor processor, AlertDeliveryService delivery,
+                          WorkerSettings settings) {
         this.queue = queue;
         this.processor = processor;
+        this.delivery = delivery;
         this.settings = settings;
     }
 
-    // The cycle has no transaction of its own. Each service call commits or rolls back separately.
+    // Each kind of job gets a bounded batch. A notification failure never reruns a stock movement.
     public void runCycle() {
+        runBatch(JobType.PROCESS_MOVEMENT);
+        runBatch(JobType.SEND_ALERT);
+    }
+
+    private void runBatch(JobType type) {
         for (int i = 0; i < settings.batchSize(); i++) {
-            if (!queue.recoverNext()) {
+            if (!queue.recoverNext(type)) {
                 break;
             }
         }
         for (int i = 0; i < settings.batchSize(); i++) {
             // Claim one at a time so a lease isn't ticking while earlier jobs in the batch run.
-            var claim = queue.claimNext();
+            var claim = queue.claimNext(type);
             if (claim.isEmpty()) {
                 break;
             }
-            processClaim(claim.get());
+            processClaim(type, claim.get());
         }
     }
 
-    private void processClaim(JobClaim claim) {
+    private void processClaim(JobType type, JobClaim claim) {
         try {
-            processor.process(claim);
+            if (type == JobType.PROCESS_MOVEMENT) {
+                processor.process(claim);
+            } else {
+                delivery.deliver(claim);
+            }
         } catch (RuntimeException failure) {
-            log.warn("Stock movement job {} failed on attempt {}", claim.jobId(), claim.attempt(), failure);
-            // The failed transaction has ended. Save the retry in a new transaction.
+            // Provider errors can contain addresses or connection details. Log only their class and the job ID.
+            log.warn("{} job {} failed on attempt {} ({})", type, claim.jobId(), claim.attempt(),
+                    failure.getClass().getSimpleName());
             try {
                 queue.recordTechnicalFailure(claim);
             } catch (RuntimeException retryFailure) {
-                // If PostgreSQL is unavailable here too, the lease gives another poll a way to recover the job.
-                log.warn("Could not record failure for movement job {}", claim.jobId(), retryFailure);
+                // If PostgreSQL is unavailable here too, a later poll can recover the expired lease.
+                log.warn("Could not record failure for {} job {} ({})", type, claim.jobId(),
+                        retryFailure.getClass().getSimpleName());
             }
         }
     }

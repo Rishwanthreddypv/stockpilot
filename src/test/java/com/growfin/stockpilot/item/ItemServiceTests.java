@@ -1,5 +1,6 @@
 package com.growfin.stockpilot.item;
 
+import com.growfin.stockpilot.alert.LowStockAlertService;
 import com.growfin.stockpilot.error.DuplicateSkuException;
 import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
@@ -31,6 +32,9 @@ class ItemServiceTests {
 
     @Mock
     private StockMovementRepository movementRepository;
+
+    @Mock
+    private LowStockAlertService alerts;
 
     @InjectMocks
     private ItemService itemService;
@@ -80,7 +84,7 @@ class ItemServiceTests {
     @Test
     void updatesItemDetails() {
         Item item = new Item("OLD-01", "Old name", "box", 1L, 2L);
-        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(item));
+        when(itemRepository.findForUpdate(ITEM_ID)).thenReturn(Optional.of(item));
 
         ItemResponse response = itemService.update(ITEM_ID, REQUEST);
 
@@ -95,7 +99,7 @@ class ItemServiceTests {
     @Test
     void rejectsAnotherItemsSkuOnUpdate() {
         Item item = new Item("OLD-01", "Old name", "box", 1L, 2L);
-        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(item));
+        when(itemRepository.findForUpdate(ITEM_ID)).thenReturn(Optional.of(item));
         when(itemRepository.existsBySkuAndIdNot(REQUEST.sku(), ITEM_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> itemService.update(ITEM_ID, REQUEST)).isInstanceOf(DuplicateSkuException.class);

@@ -30,7 +30,7 @@ public class BackgroundJob {
     private JobType type;
 
     // Job type determines the target table. PROCESS_MOVEMENT points to a movement, while
-    // SEND_ALERT will point to an alert, so this ID has no single-table foreign key.
+    // SEND_ALERT points to a low-stock alert, so this ID has no single-table foreign key.
     @Column(nullable = false)
     private Long referenceId;
 
@@ -84,7 +84,7 @@ public class BackgroundJob {
 
     // The attempt number rises with every claim and doubles as its generation.
     public boolean ownsClaim(JobClaim claim, LocalDateTime now) {
-        return type == JobType.PROCESS_MOVEMENT && status == JobStatus.PROCESSING
+        return status == JobStatus.PROCESSING
                 && id.equals(claim.jobId()) && attempts == claim.attempt()
                 && leaseUntil != null && leaseUntil.isAfter(now);
     }
@@ -110,6 +110,10 @@ public class BackgroundJob {
 
     public Long getReferenceId() {
         return referenceId;
+    }
+
+    public JobType getType() {
+        return type;
     }
 
     int getAttempts() {

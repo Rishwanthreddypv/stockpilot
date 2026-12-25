@@ -1,5 +1,6 @@
 package com.growfin.stockpilot.job;
 
+import com.growfin.stockpilot.alert.AlertNotifier;
 import com.growfin.stockpilot.item.Item;
 import com.growfin.stockpilot.item.ItemRepository;
 import com.growfin.stockpilot.movement.AdjustmentDirection;
@@ -20,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -64,12 +66,15 @@ class MovementWorkerIntegrationTests {
     private ApplicationContext context;
     @Autowired
     private MockMvc mvc;
+    @MockitoBean
+    private AlertNotifier notifier;
 
     private Long itemId;
 
     @BeforeEach
     void prepareInventory() {
         jdbc.update("delete from background_jobs");
+        jdbc.update("delete from low_stock_alerts");
         jdbc.update("delete from stock_movements");
         jdbc.update("delete from items");
         itemId = createItem("LAP-01", 10);
@@ -160,10 +165,10 @@ class MovementWorkerIntegrationTests {
         jdbc.update("update background_jobs set available_at = timestamp '2000-01-01' where id = ?", older);
         jdbc.update("update background_jobs set available_at = timestamp '2099-01-01' where id = ?", future);
 
-        assertThat(queue.claimNext().orElseThrow().jobId()).isEqualTo(older);
-        assertThat(queue.claimNext().orElseThrow().jobId()).isEqualTo(first);
-        assertThat(queue.claimNext().orElseThrow().jobId()).isEqualTo(second);
-        assertThat(queue.claimNext()).isEmpty();
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().jobId()).isEqualTo(older);
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().jobId()).isEqualTo(first);
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().jobId()).isEqualTo(second);
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT)).isEmpty();
         assertThat(job(future).attempts()).isZero();
         assertThat(jdbc.queryForObject("select status from background_jobs where type = 'SEND_ALERT'", String.class))
                 .isEqualTo("PENDING");
@@ -174,7 +179,8 @@ class MovementWorkerIntegrationTests {
         Long movementId = submit(itemId, MovementType.IN, 5, null);
         Long jobId = jobFor(movementId);
 
-        var claims = concurrently(queue::claimNext, queue::claimNext);
+        var claims = concurrently(() -> queue.claimNext(JobType.PROCESS_MOVEMENT),
+                () -> queue.claimNext(JobType.PROCESS_MOVEMENT));
 
         assertThat(claims).anyMatch(claim -> claim.isEmpty());
         assertThat(claims.stream().flatMap(java.util.Optional::stream).toList())
@@ -189,15 +195,15 @@ class MovementWorkerIntegrationTests {
         Long free = jobFor(submit(itemId, MovementType.IN, 1, null));
 
         whileHoldingRowLock("select id from background_jobs where id = ? for update", locked,
-                () -> assertThat(queue.claimNext().orElseThrow().jobId()).isEqualTo(free));
+                () -> assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().jobId()).isEqualTo(free));
 
-        assertThat(queue.claimNext().orElseThrow().jobId()).isEqualTo(locked);
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().jobId()).isEqualTo(locked);
     }
 
     @Test
     void simultaneousProcessingAndDuplicateJobApplyMovementOnlyOnce() throws Exception {
         Long movementId = submit(itemId, MovementType.IN, 5, null);
-        JobClaim claim = queue.claimNext().orElseThrow();
+        JobClaim claim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         concurrently(() -> process(claim), () -> process(claim));
         var originalResult = movements.get(movementId);
 
@@ -206,7 +212,7 @@ class MovementWorkerIntegrationTests {
 
         assertThat(stock(itemId)).isEqualTo(15);
         assertThat(movements.get(movementId)).isEqualTo(originalResult);
-        assertThat(jdbc.queryForObject("select count(*) from background_jobs where status = 'COMPLETED'", Long.class))
+        assertThat(jdbc.queryForObject("select count(*) from background_jobs where type = 'PROCESS_MOVEMENT' and status = 'COMPLETED'", Long.class))
                 .isEqualTo(2);
     }
 
@@ -214,8 +220,8 @@ class MovementWorkerIntegrationTests {
     void simultaneousInMovementsDoNotLoseAnUpdate() throws Exception {
         Long first = submit(itemId, MovementType.IN, 5, null);
         Long second = submit(itemId, MovementType.IN, 5, null);
-        JobClaim firstClaim = queue.claimNext().orElseThrow();
-        JobClaim secondClaim = queue.claimNext().orElseThrow();
+        JobClaim firstClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
+        JobClaim secondClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
 
         concurrently(() -> process(firstClaim), () -> process(secondClaim));
 
@@ -230,8 +236,8 @@ class MovementWorkerIntegrationTests {
     void simultaneousOutMovementsCannotOversell() throws Exception {
         Long first = submit(itemId, MovementType.OUT, 7, null);
         Long second = submit(itemId, MovementType.OUT, 7, null);
-        JobClaim firstClaim = queue.claimNext().orElseThrow();
-        JobClaim secondClaim = queue.claimNext().orElseThrow();
+        JobClaim firstClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
+        JobClaim secondClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
 
         concurrently(() -> process(firstClaim), () -> process(secondClaim));
 
@@ -248,8 +254,8 @@ class MovementWorkerIntegrationTests {
         Long other = createItem("OTHER", 4);
         Long first = submit(itemId, MovementType.IN, 5, null);
         Long second = submit(other, MovementType.IN, 2, null);
-        JobClaim firstClaim = queue.claimNext().orElseThrow();
-        JobClaim secondClaim = queue.claimNext().orElseThrow();
+        JobClaim firstClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
+        JobClaim secondClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
 
         whileHoldingRowLock("select id from items where id = ? for update", itemId,
                 () -> processor.process(secondClaim));
@@ -264,23 +270,23 @@ class MovementWorkerIntegrationTests {
     void retriesTechnicalFailuresWithIncreasingDelaysThenStopsAtTheLimit() {
         Long movementId = submit(itemId, MovementType.IN, 5, null);
         Long jobId = jobFor(movementId);
-        JobClaim first = queue.claimNext().orElseThrow();
+        JobClaim first = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         LocalDateTime firstFailure = LocalDateTime.now();
         queue.recordTechnicalFailure(first);
         assertThat(job(jobId).availableAt()).isBetween(firstFailure.plusSeconds(10), LocalDateTime.now().plusSeconds(10));
         assertThat(job(jobId).status()).isEqualTo(JobStatus.PENDING);
         assertThat(job(jobId).lastError()).contains("could not be completed");
         assertThat(movements.get(movementId).status()).isEqualTo(MovementStatus.PENDING);
-        assertThat(queue.claimNext()).isEmpty();
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT)).isEmpty();
 
         makeDue(jobId);
-        JobClaim second = queue.claimNext().orElseThrow();
+        JobClaim second = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         LocalDateTime secondFailure = LocalDateTime.now();
         queue.recordTechnicalFailure(second);
         assertThat(job(jobId).availableAt()).isBetween(secondFailure.plusSeconds(20), LocalDateTime.now().plusSeconds(20));
 
         makeDue(jobId);
-        queue.recordTechnicalFailure(queue.claimNext().orElseThrow());
+        queue.recordTechnicalFailure(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow());
         worker.runCycle();
 
         assertFailed(movementId, "could not be completed");
@@ -292,24 +298,24 @@ class MovementWorkerIntegrationTests {
     @Test
     void expiredLeaseCanRecoverButStaleClaimCannotWrite() {
         Long movementId = submit(itemId, MovementType.IN, 5, null);
-        JobClaim oldClaim = queue.claimNext().orElseThrow();
+        JobClaim oldClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         Long jobId = oldClaim.jobId();
-        assertThat(queue.recoverNext()).isFalse();
-        assertThat(queue.claimNext()).isEmpty();
+        assertThat(queue.recoverNext(JobType.PROCESS_MOVEMENT)).isFalse();
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT)).isEmpty();
         assertThat(job(jobId).status()).isEqualTo(JobStatus.PROCESSING);
 
         expire(jobId);
         processor.process(oldClaim);
         assertThat(stock(itemId)).isEqualTo(10);
-        assertThat(queue.recoverNext()).isTrue();
+        assertThat(queue.recoverNext(JobType.PROCESS_MOVEMENT)).isTrue();
         assertThat(job(jobId).status()).isEqualTo(JobStatus.PENDING);
         assertThat(job(jobId).lastError()).contains("lease expired");
         assertThat(job(jobId).attempts()).isEqualTo(1);
         assertThat(job(jobId).leaseUntil()).isNull();
-        assertThat(queue.claimNext()).isEmpty();
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT)).isEmpty();
 
         makeDue(jobId);
-        JobClaim newClaim = queue.claimNext().orElseThrow();
+        JobClaim newClaim = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         assertThat(newClaim.attempt()).isEqualTo(oldClaim.attempt() + 1);
         processor.process(oldClaim);
         queue.recordTechnicalFailure(oldClaim);
@@ -331,13 +337,13 @@ class MovementWorkerIntegrationTests {
         Long jobId = jobFor(movementId);
 
         for (int attempt = 1; attempt <= 3; attempt++) {
-            assertThat(queue.claimNext().orElseThrow().attempt()).isEqualTo(attempt);
+            assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow().attempt()).isEqualTo(attempt);
             expire(jobId);
-            assertThat(queue.recoverNext()).isTrue();
+            assertThat(queue.recoverNext(JobType.PROCESS_MOVEMENT)).isTrue();
             makeDue(jobId);
         }
 
-        assertThat(queue.claimNext()).isEmpty();
+        assertThat(queue.claimNext(JobType.PROCESS_MOVEMENT)).isEmpty();
         assertFailed(movementId, "lease expired");
         assertThat(job(jobId).status()).isEqualTo(JobStatus.FAILED);
         assertThat(job(jobId).attempts()).isEqualTo(3);
@@ -398,7 +404,8 @@ class MovementWorkerIntegrationTests {
     }
 
     private Long jobFor(Long movementId) {
-        return jdbc.queryForObject("select id from background_jobs where reference_id = ?", Long.class, movementId);
+        return jdbc.queryForObject("select id from background_jobs where type = 'PROCESS_MOVEMENT' and reference_id = ?",
+                Long.class, movementId);
     }
 
     private JobState job(Long jobId) {
