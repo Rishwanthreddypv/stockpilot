@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -28,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -37,6 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@WithMockUser(username = "123", roles = "MANAGER")
 @ActiveProfiles("dev")
 @TestPropertySource("classpath:application-test.properties")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -87,7 +90,7 @@ class MovementApiTests {
                 .andExpect(jsonPath("$.sku").value("LAP-01"))
                 .andExpect(jsonPath("$.quantity").value(10))
                 .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.createdBy").value("dev-user"))
+                .andExpect(jsonPath("$.createdBy").value("123"))
                 .andExpect(jsonPath("$.createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.balanceAfter").doesNotExist())
                 .andExpect(jsonPath("$.processedAt").doesNotExist())
@@ -173,7 +176,7 @@ class MovementApiTests {
         String original = body(itemId, "IN", "10", ",\"reference\":\"PO-1001\",\"createdBy\":\"spoofed-user\"");
         MvcResult creation = mvc.perform(submit("replay", original))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.createdBy").value("dev-user"))
+                .andExpect(jsonPath("$.createdBy").value("123"))
                 .andReturn();
         String location = creation.getResponse().getHeader("Location");
         jdbc.update("update stock_movements set status = 'PROCESSING' where id = ?", movementId(creation));
@@ -296,10 +299,11 @@ class MovementApiTests {
         Long unusedItem = saveItem("UNUSED");
         mvc.perform(submit("history", body(itemId, "IN", "10", ""))).andExpect(status().isCreated());
 
-        mvc.perform(delete("/api/items/{id}", itemId))
+        mvc.perform(delete("/api/items/{id}", itemId).with(user("456").roles("ADMIN")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ITEM_HAS_MOVEMENTS"));
-        mvc.perform(delete("/api/items/{id}", unusedItem)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/items/{id}", unusedItem).with(user("456").roles("ADMIN")))
+                .andExpect(status().isNoContent());
     }
 
     private Long saveItem(String sku) {
@@ -307,7 +311,8 @@ class MovementApiTests {
     }
 
     private MockHttpServletRequestBuilder submit(String key, String body) {
-        var request = post(MOVEMENTS).contentType(MediaType.APPLICATION_JSON).content(body);
+        var request = post(MOVEMENTS).with(user("123").roles("MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON).content(body);
         return key == null ? request : request.header(KEY_HEADER, key);
     }
 

@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Positive;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,11 +32,13 @@ public class MovementController {
     }
 
     @PostMapping
+    // The shared movement endpoint checks the requested type before the business service runs.
+    @PreAuthorize("#request.type().name() != 'ADJUSTMENT' or hasRole('MANAGER')")
     public ResponseEntity<MovementResponse> create(
             @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @Valid @RequestBody MovementRequest request, Principal principal) {
-        // Anonymous requests reach this endpoint only in dev. Otherwise Spring supplies the authenticated user.
-        String createdBy = principal == null ? "dev-user" : principal.getName();
+        // Resource Server supplies the verified account ID. The caller cannot choose the audit identity.
+        String createdBy = principal.getName();
         MovementService.CreationResult result = movementService.create(request, key, createdBy);
         URI location = ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .path("/{id}").buildAndExpand(result.movement().id()).toUri();

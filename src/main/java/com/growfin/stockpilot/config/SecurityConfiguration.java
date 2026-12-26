@@ -1,53 +1,82 @@
 package com.growfin.stockpilot.config;
 
+import com.growfin.stockpilot.auth.JwtAccountAuthentication;
+import com.growfin.stockpilot.auth.SecurityErrorHandler;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
-import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import static org.springframework.security.config.Customizer.withDefaults;
+import java.util.Arrays;
+import java.util.List;
 
-@Configuration
+@Configuration(proxyBeanMethods = false)
+@EnableMethodSecurity
 public class SecurityConfiguration {
 
-    // The dev profile makes it possible to try item and movement requests in Postman before JWT is available.
     @Bean
-    @Profile("dev")
-    @Order(1)
-    SecurityFilterChain devInventorySecurity(HttpSecurity http) {
-        // Spring Security uses the first matching chain. Only item and movement URLs enter this chain,
-        // so allowing anonymous requests and turning off CSRF here applies only to those URLs.
+    SecurityFilterChain applicationSecurity(HttpSecurity http, JwtAccountAuthentication accounts, SecurityErrorHandler errors) {
         return http
-                .securityMatcher("/api/items", "/api/items/**", "/api/movements", "/api/movements/**")
-                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
+                .cors(Customizer.withDefaults())
+                // Clients supply a Bearer header explicitly. There is no session cookie to send automatically.
                 .csrf(csrf -> csrf.disable())
-                .build();
-    }
-
-    @Bean
-    @Profile("dev")
-    @Order(2)
-    SecurityFilterChain devAlertHistorySecurity(HttpSecurity http) {
-        return http
-                .securityMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/alerts"))
-                .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
-                .build();
-    }
-
-    @Bean
-    @Order(3)
-    SecurityFilterChain applicationSecurity(HttpSecurity http) {
-        // This chain handles every remaining request. Spring Security keeps CSRF enabled by default.
-        return http
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(errors).accessDeniedHandler(errors))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                        .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/items").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/items/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/items/**").hasRole("ADMIN")
+                        .requestMatchers("/api/alerts", "/api/alerts/**").hasAnyRole("ADMIN", "MANAGER")
+                        .requestMatchers("/api/items", "/api/items/**", "/api/movements", "/api/movements/**")
+                        .hasAnyRole("ADMIN", "STAFF", "MANAGER")
                         .anyRequest().authenticated())
-                .formLogin(withDefaults())
-                .httpBasic(withDefaults())
+                .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(errors).accessDeniedHandler(errors)
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(accounts)))
                 .build();
+    }
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    AuthenticationManager authenticationManager(UserDetailsService userDetails, PasswordEncoder passwords) {
+        var provider = new DaoAuthenticationProvider(userDetails);
+        provider.setPasswordEncoder(passwords);
+        // Run the password check for disabled accounts too, so that path does not skip BCrypt work.
+        provider.setAlwaysPerformAdditionalChecksOnUser(true);
+        return new ProviderManager(provider);
+    }
+
+    @Bean
+    UrlBasedCorsConfigurationSource corsConfigurationSource(
+            @Value("${stockpilot.cors.origins:http://localhost:5173,http://127.0.0.1:5173}") String origins) {
+        var cors = new CorsConfiguration();
+        cors.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList());
+        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        cors.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, "Idempotency-Key"));
+        cors.setExposedHeaders(List.of(HttpHeaders.LOCATION));
+        cors.setAllowCredentials(false);
+        var source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", cors);
+        return source;
     }
 }

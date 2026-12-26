@@ -10,22 +10,84 @@ Milestone 4 runs the stock worker and applies accepted movements asynchronously.
 
 Milestone 5 records low-stock alert history and queues email notifications in PostgreSQL.
 
+Milestone 6 adds JWT authentication and role-based access to the existing APIs.
+
 ## Run the backend
 
-Use JDK 21 and a local PostgreSQL instance. The development configuration expects the database `stockpilot_db` at `localhost:5433` and the database user `postgres`. Create the database if needed, set the database password in your shell, and start Spring Boot.
+Use JDK 21 and PostgreSQL. The defaults are database `stockpilot_db`, port 5433, and user `postgres`. Create the database if needed and set its password in your shell. The first startup also needs a JWT signing key and an initial administrator.
 
 ```powershell
 createdb -h localhost -p 5433 -U postgres stockpilot_db
 $databasePassword = Read-Host "PostgreSQL password" -AsSecureString
 $env:DB_PASSWORD = [pscredential]::new('postgres', $databasePassword).GetNetworkCredential().Password
+$key = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($key)
+$rng.Dispose()
+$env:STOCKPILOT_JWT_SECRET = [Convert]::ToBase64String($key)
+$env:STOCKPILOT_ADMIN_ENABLED = 'true'
+$env:STOCKPILOT_ADMIN_NAME = Read-Host "Initial admin name"
+$env:STOCKPILOT_ADMIN_EMAIL = Read-Host "Initial admin email"
+$adminPassword = Read-Host "Initial admin password (at least 12 characters)" -AsSecureString
+$env:STOCKPILOT_ADMIN_PASSWORD = [pscredential]::new('admin', $adminPassword).GetNetworkCredential().Password
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
 ```
 
-On macOS or Linux, set `DB_PASSWORD` in your shell and run `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev`. The application serves requests at `http://localhost:8082`. Set `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME` if your database uses different connection settings.
+On macOS or Linux, generate a key with `openssl rand -base64 32`, set the same environment variables, and run `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev`. The application serves requests at `http://localhost:8082`. Override the database URL and username with `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME`.
 
-With the `dev` profile active, set Postman to **No Auth** for `/api/items`, `/api/movements`, their subpaths, and `GET /api/alerts`. Item and movement writes work without a CSRF token. Other API routes still require authentication, and `GET /actuator/health` is public in every profile.
+Keep the signing key outside the repository and reuse it across restarts of the same deployment. Once the administrator exists, set `STOCKPILOT_ADMIN_ENABLED=false` and remove the bootstrap password from the startup environment. The account is stored in PostgreSQL with a BCrypt hash. Bootstrap never overwrites an existing account.
 
-Omit the profile flag to start with authentication required for all API routes. The default username is `user` and Spring prints its generated password at startup. For authenticated writes, obtain a CSRF token from the hidden `_csrf` field on the generated `GET /logout` page and send it in `X-CSRF-TOKEN` with the same session cookie.
+## Authentication and permissions
+
+`GET /actuator/health` is the only public operational endpoint. `POST /api/auth/login` is public so employees can obtain credentials. Inventory, movement, alert, and employee APIs require authentication in every profile, including `dev`.
+
+Authentication verifies the employee's identity. Spring Security checks the email and password against the stored BCrypt hash. The login response contains a signed JWT with the immutable account ID as its subject, the issuer, the role, and issue and expiration timestamps. Resource Server validates the signature, algorithm, issuer, and expiry before consulting PostgreSQL for the current enabled status and role. A token with a role that no longer matches receives 401. The employee must log in again. Authorization checks what that verified account can do. [Spring Security JWT documentation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
+
+The API is stateless. Send `Authorization: Bearer <accessToken>` with each protected request. Browsers only send this header when the client adds it, so the cookie-based CSRF mechanism is unnecessary here. Use HTTPS for deployments. Missing or invalid tokens return 401. Verified accounts without the required role receive 403.
+
+| Action | ADMIN | STAFF | MANAGER |
+| --- | --- | --- | --- |
+| View items and movement history | Yes | Yes | Yes |
+| Create, update, or delete items | Yes | | |
+| Record IN or OUT | Yes | Yes | Yes |
+| Record ADJUSTMENT | | | Yes |
+| View alert history | Yes | | Yes |
+| Manage employee accounts | Yes | | |
+
+### Login and Postman
+
+Send `POST /api/auth/login` with **No Auth** and a JSON body containing `email` and `password`. The response contains `accessToken`, `tokenType`, `expiresIn` (seconds), and `role`. Invalid credentials and disabled accounts return the same 401 response. Email matching strips leading and trailing whitespace and lowercases with a locale-independent rule.
+
+1. Log in with the bootstrap administrator's credentials. In the login request's Post-response tab, use `if (pm.response.code === 200) pm.collectionVariables.set("accessToken", pm.response.json().accessToken);`.
+2. Set collection authorization to Bearer Token `{{accessToken}}` and have protected requests inherit it. For the PowerShell API examples below, store your login result's `accessToken` in `$token`.
+3. As ADMIN, create STAFF and MANAGER accounts. Log in as STAFF and verify that item listing and IN/OUT succeed while item creation, adjustments, user management, and alerts return 403.
+4. Log in as MANAGER and submit an ADJUSTMENT with both direction and reason. Check its status at the returned `Location`.
+5. Send a request without a token, then with an invalid token. Both return 401. For an expiry check, restart locally with `STOCKPILOT_JWT_TTL=5s`, log in, wait for expiry, and use that token. Restore the normal lifetime afterwards.
+
+Use local Postman values or a vault for passwords and tokens. Keep them out of exports.
+
+### Employee accounts
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/users` | Create an employee and return 201 with a `Location` header |
+| GET | `/api/users` | List employees with zero-based `page` and `size` (default 20, maximum 100) |
+| GET | `/api/users/{id}` | Read a profile |
+| PUT | `/api/users/{id}` | Update `name`, `email`, `role`, and `enabled` |
+
+All four routes require ADMIN. Create requests take `name`, `email`, `password`, and `role`. New accounts start enabled. Choose a password with at least 12 characters and at most 72 UTF-8 bytes. A transaction-scoped PostgreSQL lock protects the last enabled ADMIN from simultaneous demotions or disables. User responses omit password hashes. Movement audit entries store the authenticated account's ID as a string. Earlier audit values are preserved.
+
+| Environment setting | Default or purpose |
+| --- | --- |
+| `STOCKPILOT_JWT_SECRET` | Required Base64 random key of at least 32 decoded bytes |
+| `STOCKPILOT_JWT_ISSUER` | `https://stockpilot.local` |
+| `STOCKPILOT_JWT_TTL` | `1h`, configurable from one second to 24 hours |
+| `STOCKPILOT_ADMIN_ENABLED` | `false`, enable only when bootstrapping |
+| `STOCKPILOT_ADMIN_NAME`, `STOCKPILOT_ADMIN_EMAIL`, `STOCKPILOT_ADMIN_PASSWORD` | Required when bootstrap is enabled |
+| `STOCKPILOT_CORS_ORIGINS` | Comma-separated frontend origins. Defaults to `http://localhost:5173,http://127.0.0.1:5173`. |
+
+The application does not store tokens or issue refresh tokens. Signing key rotation expires all current tokens. Account disabling and role mismatches are checked on every request. Re-enabling an account with the same role can make an older unexpired token usable again. Production deployments should rate-limit login at the edge.
+
 
 ## Item API
 
@@ -40,7 +102,7 @@ Omit the profile flag to start with authentication required for all API routes. 
 List requests accept `search`, `lowOnly`, `page`, and `size`. Search matches a substring in the SKU or name. The default page is 0 and the default size is 20. Allowed sizes are 1 to 100. Results are sorted by creation time descending, with ID descending as a tie-breaker. A list response has a `content` array and `page` metadata with `size`, `number`, `totalElements`, and `totalPages`.
 
 ```powershell
-curl.exe "http://localhost:8082/api/items?search=laptop&lowOnly=true&page=0&size=20"
+curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/items?search=laptop&lowOnly=true&page=0&size=20"
 ```
 
 Save this example request body as `item.json` for POST or PUT.
@@ -56,7 +118,7 @@ Save this example request body as `item.json` for POST or PUT.
 ```
 
 ```powershell
-curl.exe -i -H "Content-Type: application/json" --data-binary '@item.json' http://localhost:8082/api/items
+curl.exe -H "Authorization: Bearer $token" -i -H "Content-Type: application/json" --data-binary '@item.json' http://localhost:8082/api/items
 ```
 
 A successful create returns an item like this.
@@ -80,9 +142,9 @@ Use the ID returned by POST in subsequent requests.
 
 ```powershell
 $id = Read-Host "Item ID"
-curl.exe "http://localhost:8082/api/items/$id"
-curl.exe -H "Content-Type: application/json" -X PUT --data-binary '@item.json' "http://localhost:8082/api/items/$id"
-curl.exe -i -X DELETE "http://localhost:8082/api/items/$id"
+curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/items/$id"
+curl.exe -H "Authorization: Bearer $token" -H "Content-Type: application/json" -X PUT --data-binary '@item.json' "http://localhost:8082/api/items/$id"
+curl.exe -H "Authorization: Bearer $token" -i -X DELETE "http://localhost:8082/api/items/$id"
 ```
 
 Invalid requests return 400, missing items return 404, and duplicate SKUs return 409. Here is an example response for an invalid SKU.
@@ -131,16 +193,16 @@ For `OUT`, send the same shape with `"type": "OUT"` and a positive quantity. Use
 }
 ```
 
-With the `dev` profile active, paste either example into Postman as JSON and send the header `Idempotency-Key: stockpilot-test-001`. For curl, save the example as `movement.json`.
+With a Bearer token, paste either example into Postman as JSON and send the header `Idempotency-Key: stockpilot-test-001`. For curl, save the example as `movement.json`.
 
 ```powershell
-curl.exe -i -H "Idempotency-Key: stockpilot-test-001" -H "Content-Type: application/json" --data-binary '@movement.json' http://localhost:8082/api/movements
+curl.exe -H "Authorization: Bearer $token" -i -H "Idempotency-Key: stockpilot-test-001" -H "Content-Type: application/json" --data-binary '@movement.json' http://localhost:8082/api/movements
 ```
 
 Repeat the request with the same header to see 200. Change the quantity and send it again to see 409. Fetch the URL from `Location` to see the saved movement, or list matching movements by item, type, and status.
 
 ```powershell
-curl.exe "http://localhost:8082/api/movements?itemId=1&type=IN&status=PENDING&page=0&size=20"
+curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/movements?itemId=1&type=IN&status=PENDING&page=0&size=20"
 ```
 
 All list filters are optional. Results use zero-based pages, default to 20 records, allow at most 100 per page, and sort by creation time and ID from newest to oldest.
@@ -150,7 +212,7 @@ All list filters are optional. Results use zero-based pages, default to 20 recor
 - `COMPLETED` includes the processed time and resulting balance.
 - `FAILED` includes the time and reason for terminal failure. Its resulting balance is null.
 
-Anonymous development requests are recorded as `dev-user`. Otherwise `createdBy` comes from Spring Security's authenticated principal. An item with any movement history, including pending movements, cannot be deleted.
+New movements record the authenticated account ID in `createdBy`. Historical identities remain in movement history. An item with any movement history, including pending movements, cannot be deleted.
 
 ## Background worker
 
@@ -175,7 +237,7 @@ Set `STOCKPILOT_WORKER_ENABLED=false` before startup to pause processing on that
 
 ### Verify in Postman and PostgreSQL
 
-1. Start the backend with `dev` and the worker enabled. Set Postman to **No Auth** and create an item with a new SKU.
+1. Start the backend with the worker enabled. Log in as ADMIN and create an item with a new SKU using its Bearer token.
 2. Send an `IN` movement for that item with quantity 10 and a fresh `Idempotency-Key`. The POST returns `201` and `PENDING`.
 3. Poll the URL in `Location` until it shows `COMPLETED`, `balanceAfter: 10`, and a processed timestamp. Fetch the item and check `onHand: 10`.
 4. Submit an `OUT` movement for quantity 11 with a different key. It should become `FAILED` with an insufficient-stock reason. The item balance should remain 10.
@@ -205,7 +267,7 @@ Email delivery is at-least-once across the crash window after SMTP acceptance an
 ### Start Mailpit and verify in Postman
 
 1. Run `docker compose up -d mailpit`. The Compose service binds SMTP port 1025 and the web inbox on port 8025 to loopback. [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/)
-2. Start the backend with the `dev` profile and automatic polling enabled. In Postman, use **No Auth**.
+2. Start the backend with automatic polling enabled. In Postman, log in as ADMIN and use its Bearer token.
 3. Create an item with reorder level 10 and reorder quantity 30. Submit an `IN` movement of 20 and wait for completion. Submit an `OUT` movement of 15 with a different idempotency key.
 4. Poll `GET /api/alerts?itemId=<id>` for `SENT`. Open the [local Mailpit inbox](http://localhost:8025) and verify the message includes the SKU, stock 5, reorder level 10, and suggested reorder quantity 30.
 
@@ -222,13 +284,13 @@ Mailpit captures mail locally. Its SMTP connection uses no login. When configuri
 
 `GET /api/alerts` returns the same paginated shape as item and movement history. It supports optional `itemId`, `status`, `channel`, `page`, and `size` filters, defaults to page 0 and size 20, and allows up to 100 rows per page. Newest creation time and ID come first. For example, use `/api/alerts?itemId=1&status=SENT&channel=EMAIL&page=0&size=20`.
 
-The response includes snapshots, delivery status, and a safe error summary. Recipient addresses stay out of the API. Outside the `dev` profile, authentication is required.
+The response includes snapshots, delivery status, and a safe error summary. Recipient addresses stay out of the API. Only ADMIN and MANAGER accounts can read alert history.
 
 ## Run the tests and build
 
 The unit tests use JUnit and Mockito. The integration tests use a dedicated PostgreSQL database named `stockpilot_test` and keep the security filters enabled for MockMvc. They exercise concurrent job claims, stock locking, retries, expired leases, and rollback at commit. The integration tests create and drop their tables. Use a disposable database.
 
-For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TEST_DB_PORT`, `STOCKPILOT_TEST_DB_USER`, and `STOCKPILOT_TEST_DB_PASSWORD` to its port and test-role credentials. The defaults are port `55432`, user `stockpilot_test`, and an empty password.
+For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TEST_DB_PORT`, `STOCKPILOT_TEST_DB_USER`, and `STOCKPILOT_TEST_DB_PASSWORD` to its port and test-role credentials. The defaults are port `5433`, user `postgres`, and the local `DB_PASSWORD` value if set. Tests generate their own JWT key.
 
 ```powershell
 .\mvnw.cmd test
@@ -237,4 +299,4 @@ For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TE
 
 ## Deferred work
 
-EMAIL is the supported delivery channel. SLACK is reserved for future delivery. JWT authentication, role-based authorization, and live UI updates are deferred.
+EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, self-service password reset, and live UI updates are deferred.
