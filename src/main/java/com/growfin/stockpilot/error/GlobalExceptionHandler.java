@@ -1,8 +1,11 @@
 package com.growfin.stockpilot.error;
 
 import com.growfin.stockpilot.alert.LowStockAlert;
+import com.growfin.stockpilot.auth.LoginRequest;
+import com.growfin.stockpilot.item.ItemRequest;
 import com.growfin.stockpilot.movement.MovementRequest;
 import com.growfin.stockpilot.movement.StockMovement;
+import com.growfin.stockpilot.user.AppUser;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +14,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -35,8 +41,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         exception.getBindingResult().getFieldErrors()
                 .forEach(error -> fieldErrors.putIfAbsent(error.getField(), error.getDefaultMessage()));
-        String message = exception.getParameter().getParameterType() == MovementRequest.class
-                ? "Invalid movement request" : "Invalid item request";
+        Class<?> bodyType = exception.getParameter().getParameterType();
+        String message = "Invalid user request";
+        if (bodyType == MovementRequest.class) {
+            message = "Invalid movement request";
+        } else if (bodyType == ItemRequest.class) {
+            message = "Invalid item request";
+        } else if (bodyType == LoginRequest.class) {
+            message = "Invalid login request";
+        }
         return ResponseEntity.status(status).headers(headers)
                 .body(new ApiError(status.value(), "VALIDATION_ERROR", message, fieldErrors));
     }
@@ -96,6 +109,31 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return error(HttpStatus.CONFLICT, "ITEM_HAS_ALERTS", exception.getMessage());
     }
 
+    @ExceptionHandler({BadCredentialsException.class, DisabledException.class})
+    ResponseEntity<Object> handleInvalidCredentials() {
+        return error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid email or password");
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    ResponseEntity<Object> handleAccessDenied() {
+        return error(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have permission to perform this action");
+    }
+
+    @ExceptionHandler(UserNotFoundException.class)
+    ResponseEntity<Object> handleUserNotFound(UserNotFoundException exception) {
+        return error(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", exception.getMessage());
+    }
+
+    @ExceptionHandler(InvalidUserRequestException.class)
+    ResponseEntity<Object> handleInvalidUserRequest(InvalidUserRequestException exception) {
+        return error(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", exception.getMessage());
+    }
+
+    @ExceptionHandler(DuplicateEmailException.class)
+    ResponseEntity<Object> handleDuplicateEmail(DuplicateEmailException exception) {
+        return error(HttpStatus.CONFLICT, "DUPLICATE_EMAIL", exception.getMessage());
+    }
+
     // A SKU that is already in use conflicts with stored data, so return HTTP 409.
     @ExceptionHandler(DuplicateSkuException.class)
     ResponseEntity<Object> handleDuplicateSku() {
@@ -104,6 +142,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<Object> handleDatabaseConstraint(DataIntegrityViolationException exception) {
+        if (DatabaseConstraint.matches(exception, "23505", AppUser.EMAIL_CONSTRAINT)) {
+            return handleDuplicateEmail(new DuplicateEmailException());
+        }
         if (DatabaseConstraint.matches(exception, "23503", LowStockAlert.ITEM_FOREIGN_KEY)) {
             return handleItemHasAlerts(new ItemHasAlertsException());
         }
@@ -135,6 +176,4 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(status).body(new ApiError(status.value(), code, message, Map.of()));
     }
 
-    private record ApiError(int status, String code, String message, Map<String, String> fieldErrors) {
-    }
 }

@@ -24,6 +24,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -56,6 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "stockpilot.worker.initial-retry-delay-ms=10000")
 @AutoConfigureMockMvc
 @ActiveProfiles("dev")
+@WithMockUser(roles = "ADMIN")
 @TestPropertySource("classpath:application-test.properties")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class LowStockAlertIntegrationTests {
@@ -320,7 +322,7 @@ class LowStockAlertIntegrationTests {
     }
 
     @Test
-    void historyFiltersByItemStatusAndChannelAndPaginatesAnonymouslyInDev() throws Exception {
+    void historyFiltersByItemStatusAndChannelForAuthenticatedAdmin() throws Exception {
         Long first = item("LAP-01", 15);
         Long second = item("LAP-02", 15);
         apply(first, MovementType.OUT, 10, null);
@@ -346,7 +348,7 @@ class LowStockAlertIntegrationTests {
                 .andExpect(jsonPath("$.page.totalElements").value(1));
         mvc.perform(get("/api/alerts").param("size", "101")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/alerts").param("page", "2147483647")).andExpect(status().isBadRequest());
-        mvc.perform(post("/api/alerts").with(csrf()).accept(MediaType.APPLICATION_JSON))
+        mvc.perform(post("/api/alerts").with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
     }
 

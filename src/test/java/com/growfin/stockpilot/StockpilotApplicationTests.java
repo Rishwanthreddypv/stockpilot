@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource("classpath:application-test.properties")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@WithMockUser
+@WithMockUser(roles = "ADMIN")
 class StockpilotApplicationTests {
 
     private static final String ITEMS = "/api/items";
@@ -212,7 +212,7 @@ class StockpilotApplicationTests {
     }
 
     @Test
-    void requiresAuthenticationAndCsrf() throws Exception {
+    void requiresAuthenticationForReadsAndWrites() throws Exception {
         mvc.perform(get(ITEMS).with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/other").with(anonymous()).accept(MediaType.APPLICATION_JSON))
@@ -221,8 +221,8 @@ class StockpilotApplicationTests {
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/alerts").with(anonymous()).accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(post(ITEMS).contentType(MediaType.APPLICATION_JSON).content(ITEM_JSON))
-                .andExpect(status().isForbidden());
+        mvc.perform(post(ITEMS).with(anonymous()).contentType(MediaType.APPLICATION_JSON).content(ITEM_JSON))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -233,7 +233,7 @@ class StockpilotApplicationTests {
     }
 
     @Test
-    @WithMockUser(username = "employee")
+    @WithMockUser(username = "123", roles = "STAFF")
     void recordsTheAuthenticatedMovementActorOutsideDev() throws Exception {
         Long id = saveItem("LAP-01", "Laptop", 5L);
         String request = """
@@ -243,7 +243,7 @@ class StockpilotApplicationTests {
         mvc.perform(post("/api/movements").with(csrf()).header("Idempotency-Key", "authenticated-employee")
                         .contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.createdBy").value("employee"));
+                .andExpect(jsonPath("$.createdBy").value("123"));
     }
 
     private Long saveItem(String sku, String name, long reorderLevel) {
