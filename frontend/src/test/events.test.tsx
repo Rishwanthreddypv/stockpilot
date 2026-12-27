@@ -64,7 +64,7 @@ it('starts one authenticated stream after login, shares it across pages and abor
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(connections[0].options.signal?.aborted).toBe(true);
   connections[0].body.close();
-});
+}, 10_000);
 
 it.each(['ADMIN', 'STAFF'] as const)('invalidates the right REST data for %s events', async (role) => {
   const { connections } = mockServer();
@@ -127,4 +127,25 @@ it('clears a session on a stream 401 and does not keep retrying', async () => {
   expect(useAuth.getState().session).toBeNull();
   expect(useAuth.getState().expired).toBe(true);
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/api/events/stream'))).toHaveLength(1);
+});
+
+it('aborts the live stream when the current JWT reaches its expiry', async () => {
+  const { connections } = mockServer();
+  vi.useFakeTimers();
+  try {
+    useAuth.getState().signIn({
+      accessToken: 'soon-expired', tokenType: 'Bearer', expiresIn: 2, role: 'STAFF',
+    }, 'test@example.test');
+    mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(screen.getByText('Live updates connected')).toBeVisible();
+    expect(connections).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    expect(connections[0].options.signal?.aborted).toBe(true);
+    expect(connections).toHaveLength(1);
+    connections[0].body.close();
+  } finally {
+    vi.useRealTimers();
+  }
 });

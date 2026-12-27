@@ -6,6 +6,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.job.BackgroundJob;
 import com.growfin.stockpilot.job.BackgroundJobRepository;
 import com.growfin.stockpilot.job.JobType;
+import com.growfin.stockpilot.job.JobStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
 
 @Service
 public class LowStockAlertService {
@@ -47,6 +50,21 @@ public class LowStockAlertService {
 
     public boolean hasHistory(Long itemId) {
         return alerts.existsByItemId(itemId);
+    }
+
+    @Transactional
+    public void retry(Long id, String requestedBy) {
+        // Serialize retries on the alert row. Leave the old job and its attempt history intact.
+        LowStockAlert alert = alerts.findForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Alert was not found"));
+        if (alert.getChannel() != AlertChannel.EMAIL || alert.getStatus() != AlertStatus.FAILED
+                || jobs.existsByTypeAndReferenceIdAndStatusIn(JobType.SEND_ALERT, id,
+                        List.of(JobStatus.PENDING, JobStatus.PROCESSING))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only failed email alerts without active delivery can be retried");
+        }
+        alert.requeue();
+        jobs.save(new BackgroundJob(JobType.SEND_ALERT, id, requestedBy));
+        events.publishEvent(new StockEvent(StockEvent.Type.ALERT_UPDATED, id, alert.getStatus()));
     }
 
     @Transactional(readOnly = true)

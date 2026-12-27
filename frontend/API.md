@@ -12,8 +12,10 @@ All paths below are relative to `VITE_API_BASE_URL`. Protected calls use the `Au
 | DELETE `/api/items/{id}` | Item ID | 204, no body. History constraints may return 409. |
 | POST `/api/movements` | `itemId`, `type`, `quantity`, optional `direction`, `reason`, `reference`. Requires `Idempotency-Key`. ADJUSTMENT requires direction and reason. | 201 for new job, 200 for an identical replay, 409 for conflicting reuse. Both successes return the movement and `Location`. |
 | GET `/api/movements/{id}` | Movement ID | 200, current result |
-| GET `/api/movements` | `itemId`, `type`, `status`, `page`, `size` | 200, movement page |
+| GET `/api/movements` | `itemId`, `type`, `status`, `createdBy`, `dateFrom`, `dateTo`, `page`, `size` | 200, movement page |
+| GET `/api/movements/export` | The same filters, without paging | 200, UTF-8 CSV attachment |
 | GET `/api/alerts` | `itemId`, `status`, `channel`, `page`, `size` | 200, alert page |
+| POST `/api/alerts/{id}/retry` | Existing failed email alert ID | 202 queued for delivery, 404 unknown alert, or 409 ineligible. ADMIN and MANAGER. |
 | GET `/api/events/stream` | Bearer header | 200, `text/event-stream`. ADMIN, STAFF, and MANAGER can receive stock and movement events. Alert events are restricted to ADMIN and MANAGER. |
 | GET `/api/users` | `page`, `size` | 200, employee page |
 | GET `/api/users/{id}` | User ID | 200, employee |

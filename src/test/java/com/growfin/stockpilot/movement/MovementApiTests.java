@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -285,6 +286,78 @@ class MovementApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(next))
                 .andExpect(jsonPath("$.page.totalElements").value(1));
+    }
+
+    @Test
+    void filtersAuditDatesAsInclusiveLocalDaysAndMatchesTheExactEmployee() throws Exception {
+        long before = auditMovement("before", "2025-02-09 23:59:59.999999", "123");
+        long start = auditMovement("start", "2025-02-10 00:00:00", "123");
+        long last = auditMovement("last", "2025-02-10 23:59:59.999999", "123");
+        long after = auditMovement("after", "2025-02-11 00:00:00", "123");
+        auditMovement("another-actor", "2025-02-10 13:00:00", "1234");
+        mvc.perform(get(MOVEMENTS).param("dateFrom", "2025-02-10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(4))
+                .andExpect(jsonPath("$.content[0].id").value(after));
+        mvc.perform(get(MOVEMENTS).param("dateTo", "2025-02-10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(4))
+                .andExpect(jsonPath("$.content[3].id").value(before));
+        mvc.perform(get(MOVEMENTS).param("createdBy", "123"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(4));
+        mvc.perform(get(MOVEMENTS).param("dateFrom", "2025-02-10").param("dateTo", "2025-02-10")
+                        .param("createdBy", "123").param("type", "IN").param("status", "PENDING")
+                        .param("itemId", itemId.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(last))
+                .andExpect(jsonPath("$.content[1].id").value(start));
+        for (String path : java.util.List.of(MOVEMENTS, MOVEMENTS + "/export")) {
+            mvc.perform(get(path).param("dateFrom", "2025-02-11").param("dateTo", "2025-02-10"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.dateTo").exists());
+            mvc.perform(get(path).param("dateTo", "2025-02-30")).andExpect(status().isBadRequest());
+            mvc.perform(get(path).param("createdBy", "0")).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void exportsEveryMatchingRecordAcrossBatchesInTheSameOrderAndEscapesText() throws Exception {
+        String sql = """
+                insert into stock_movements
+                (item_id, type, quantity, status, created_by, created_at, idempotency_key, request_fingerprint)
+                select ?, 'IN', 1, 'PENDING', '123', timestamp '2025-02-10 00:00:00', 'audit-' || n, 'fixture'
+                from generate_series(1, 503) as n
+                """;
+        jdbc.update(sql, itemId);
+        long excluded = auditMovement("another-actor", "2025-02-10 00:00:00", "1234");
+        Long newest = jdbc.queryForObject("select max(id) from stock_movements where created_by='123'", Long.class);
+        Long oldest = jdbc.queryForObject("select min(id) from stock_movements where created_by='123'", Long.class);
+        jdbc.update("update stock_movements set reason = ?, reference = ? where id = ?", "box,\"blue\"\nnext", "  =1+1", newest);
+        var response = mvc.perform(get(MOVEMENTS + "/export").with(user("456").roles("STAFF"))
+                        .param("createdBy", "123").param("dateTo", "2025-02-10").param("page", "2").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/csv;charset=UTF-8"))
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"movements.csv\""))
+                .andReturn().getResponse();
+        String csv = response.getContentAsString();
+        assertThat(csv).startsWith("id,sku,type,direction,quantity,status,createdBy,createdAt,processedAt,balanceAfter,reason,reference,failureReason\r\n"
+                        + "\"" + newest + "\",\"LAP-01\",\"IN\"")
+                .contains("\"box,\"\"blue\"\"\nnext\",\"'  =1+1\"")
+                .doesNotContain("\r\n\"" + excluded + "\",");
+        var rows = csv.split("\r\n");
+        assertThat(rows).hasSize(504);
+        assertThat(rows[503]).startsWith("\"" + oldest + "\",");
+        assertThat(java.util.Arrays.stream(rows).skip(1).map(row -> row.split(",", 2)[0]).distinct().count()).isEqualTo(503);
+        var empty = mvc.perform(get(MOVEMENTS + "/export").param("createdBy", "999"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(empty).isEqualTo(rows[0] + "\r\n");
+        mvc.perform(get(MOVEMENTS + "/export").with(anonymous())).andExpect(status().isUnauthorized());
+    }
+
+    private long auditMovement(String key, String timestamp, String employee) {
+        return jdbc.queryForObject("""
+                insert into stock_movements
+                (item_id, type, quantity, status, created_by, created_at, idempotency_key, request_fingerprint)
+                values (?, 'IN', 1, 'PENDING', ?, cast(? as timestamp), ?, 'fixture')
+                returning id
+                """, Long.class, itemId, employee, timestamp, key);
     }
 
     @Test

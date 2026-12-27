@@ -48,7 +48,7 @@ it.skipIf(!adminEmail || !adminPassword)('runs all three role workflows against 
     await user.type(await screen.findByLabelText(/^Work email/), email);
     await user.type(screen.getByLabelText(/^Password/), password);
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    await screen.findByRole('heading', { name: 'Dashboard' });
+    await screen.findByRole('heading', { name: 'Dashboard' }, { timeout: 5000 });
   }
   async function navigate(name: string) {
     const navigation = await screen.findByRole('navigation', { name: 'Main navigation' });

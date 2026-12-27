@@ -5,7 +5,10 @@ import type { CreateEmployee, Employee, Item, ItemInput, Movement, MovementInput
 
 interface Filters { page: number; size?: number }
 interface ItemFilters extends Filters { search?: string; lowOnly?: boolean }
-interface HistoryFilters extends Filters { itemId?: string | null; type?: string | null; status?: string | null; channel?: string | null }
+interface HistoryFilters extends Filters {
+  itemId?: string | null; type?: string | null; status?: string | null; channel?: string | null;
+  dateFrom?: string; dateTo?: string; createdBy?: string;
+}
 
 function useList<T>(resource: string, filters: Filters, enabled = true) {
   return useQuery({
@@ -20,6 +23,14 @@ export const useItems = (filters: ItemFilters) => useList<Item>('items', filters
 export const useMovements = (filters: HistoryFilters) => useList<Movement>('movements', filters);
 export const useAlerts = (filters: HistoryFilters, enabled = true) => useList<StockAlert>('alerts', filters, enabled);
 export const useEmployees = (filters: Filters) => useList<Employee>('users', filters);
+
+export function useRetryAlert() {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => request<void>('/api/alerts/' + id + '/retry', { method: 'POST' }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['alerts'] }),
+  });
+}
 
 function useDetail<T>(resource: string, id: number | null) {
   return useQuery({

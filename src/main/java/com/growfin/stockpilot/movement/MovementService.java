@@ -27,6 +27,8 @@ import java.nio.charset.StandardCharsets;
 @Service
 public class MovementService {
 
+    static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt", "id");
+
     private final StockMovementRepository movementRepository;
     private final ItemRepository itemRepository;
     private final BackgroundJobRepository jobRepository;
@@ -99,13 +101,14 @@ public class MovementService {
     }
 
     @Transactional(readOnly = true)
-    public Page<MovementResponse> list(Long itemId, MovementType type, MovementStatus status, int page, int size) {
+    public Page<MovementResponse> list(MovementFilter filters, int page, int size) {
+        filters.validateDates();
         if ((long) page * size > Integer.MAX_VALUE) {
             throw new InvalidMovementRequestException("page", "Page is too far into the result set");
         }
         // Use ID to break timestamp ties and Page.map to keep the result totals.
-        PageRequest paging = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
-        return movementRepository.search(itemId, type, status, paging).map(this::toResponse);
+        PageRequest paging = PageRequest.of(page, size, NEWEST_FIRST);
+        return movementRepository.findAll(filters.matches(), paging).map(this::toResponse);
     }
 
     private void validateKey(String key) {

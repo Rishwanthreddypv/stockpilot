@@ -3,12 +3,13 @@ package com.growfin.stockpilot.movement;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.Positive;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,7 +19,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 
 @RestController
@@ -26,9 +31,11 @@ import java.security.Principal;
 public class MovementController {
 
     private final MovementService movementService;
+    private final MovementCsv csv;
 
-    public MovementController(MovementService movementService) {
+    public MovementController(MovementService movementService, MovementCsv csv) {
         this.movementService = movementService;
+        this.csv = csv;
     }
 
     @PostMapping
@@ -53,11 +60,19 @@ public class MovementController {
 
     @GetMapping
     public PagedModel<MovementResponse> list(
-            @RequestParam(required = false) @Positive Long itemId,
-            @RequestParam(required = false) MovementType type,
-            @RequestParam(required = false) MovementStatus status,
+            @Valid @ModelAttribute MovementFilter filters,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return new PagedModel<>(movementService.list(itemId, type, status, page, size));
+        return new PagedModel<>(movementService.list(filters, page, size));
+    }
+
+    @GetMapping("/export")
+    public void export(@Valid @ModelAttribute MovementFilter filters, HttpServletResponse response) throws IOException {
+        filters.validateDates();
+        response.setContentType("text/csv;charset=UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=\"movements.csv\"");
+        response.setHeader("Cache-Control", "no-store");
+        // A disconnected client should interrupt the export. PrintWriter suppresses write exceptions.
+        csv.write(filters, new BufferedWriter(new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8)));
     }
 }

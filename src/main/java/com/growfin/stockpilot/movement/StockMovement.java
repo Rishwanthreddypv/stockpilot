@@ -27,7 +27,8 @@ import java.time.temporal.ChronoUnit;
         indexes = {
                 @Index(name = "idx_movement_item_created", columnList = "item_id, created_at"),
                 @Index(name = "idx_movement_status", columnList = "status"),
-                @Index(name = "idx_movement_created", columnList = "created_at, id")
+                @Index(name = "idx_movement_created", columnList = "created_at, id"),
+                @Index(name = "idx_movement_employee_created", columnList = "created_by, created_at, id")
         })
 @Check(name = "ck_movement_quantity", constraints = "quantity > 0")
 @Check(name = "ck_movement_adjustment", constraints = """

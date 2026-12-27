@@ -93,7 +93,8 @@ class StockEventStreamTests {
             await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
                 assertThat(body(manager)).contains("event:movement.updated", "event:stock.updated",
                         "event:alert.created", "event:alert.updated", "COMPLETED", "SENT");
-                assertThat(body(staff)).contains("event:movement.updated", "event:stock.updated", "COMPLETED");
+                assertThat(body(staff)).contains("event:movement.updated", "event:stock.updated",
+                        "\"status\":\"PENDING\"", "\"status\":\"PROCESSING\"", "\"status\":\"COMPLETED\"");
             });
             // Stock and movement state are already visible when the resulting events arrive.
             assertThat(items.get(itemId).onHand()).isEqualTo(5);

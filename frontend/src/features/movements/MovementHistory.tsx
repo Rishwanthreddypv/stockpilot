@@ -1,33 +1,79 @@
-import { Button, Group, Modal, Select, SimpleGrid, Stack, Table, Text } from '@mantine/core';
+import { Button, Group, Modal, Select, SimpleGrid, Stack, Table, Text, TextInput } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
+import { getCsv, listPath } from '../../api/client';
 import { useMovement, useMovements } from '../../api/queries';
 import { movementStatuses, movementTypes } from '../../api/types';
 import { ItemLookup } from '../../components/ItemLookup';
 import { Details, EmptyState, ErrorState, LoadingState, PageControls, PageHeader, StatusBadge, TablePanel } from '../../components/shared';
 import { dateLabel } from '../../utils/form';
 
+const emptyFilters = {
+  itemId: null as string | null, type: null as string | null, status: null as string | null,
+  dateFrom: '', dateTo: '', createdBy: '',
+};
+
 export function MovementHistory() {
   const [params, setParams] = useSearchParams();
   const identifier = Number(params.get('id'));
   const selected = Number.isSafeInteger(identifier) && identifier > 0 ? identifier : null;
   const [page, setPage] = useState(0);
-  const [itemId, setItem] = useState<string | null>(null);
-  const [type, setType] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const list = useMovements({ page, size: 10, itemId, type, status });
+  const [draft, setDraft] = useState(emptyFilters);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [downloading, setDownloading] = useState(false);
+  const list = useMovements({ page, size: 10, ...filters });
   const detail = useMovement(selected);
+  const invalidRange = draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo;
+
+  function applyFilters(next: typeof emptyFilters) {
+    setFilters(next);
+    setPage(0);
+  }
+
+  async function downloadCsv() {
+    setDownloading(true);
+    try {
+      // Use the applied filters without the table's page and size.
+      const contents = await getCsv(listPath('movements/export', filters));
+      const url = URL.createObjectURL(contents);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'movements.csv';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      notifications.show({ color: 'red', message: error instanceof Error ? error.message : 'Could not export movements.' });
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return <Stack gap="lg">
-    <PageHeader title="Movement History" description="Inspect stock changes and processing outcomes." />
+    <PageHeader title="Movement History" description="Inspect stock changes and processing outcomes."
+      action={<Button variant="default" loading={downloading} onClick={() => void downloadCsv()}>Export CSV</Button>} />
     <TablePanel>
-      <SimpleGrid cols={{ base: 1, sm: 3 }} p="md">
-        <ItemLookup value={itemId} onChange={(value) => { setItem(value); setPage(0); }} />
-        <Select label="Type" placeholder="All types" clearable data={[...movementTypes]} value={type}
-          onChange={(value) => { setType(value); setPage(0); }} />
-        <Select label="Status" placeholder="All statuses" clearable data={[...movementStatuses]} value={status}
-          onChange={(value) => { setStatus(value); setPage(0); }} />
-      </SimpleGrid>
+      <form onSubmit={(event) => { event.preventDefault(); if (!invalidRange) applyFilters(draft); }}>
+        <SimpleGrid cols={{ base: 1, sm: 3 }} p="md">
+          <ItemLookup value={draft.itemId} onChange={(itemId) => setDraft({ ...draft, itemId })} />
+          <Select label="Type" placeholder="All types" clearable data={[...movementTypes]} value={draft.type}
+            onChange={(type) => setDraft({ ...draft, type })} />
+          <Select label="Status" placeholder="All statuses" clearable data={[...movementStatuses]} value={draft.status}
+            onChange={(status) => setDraft({ ...draft, status })} />
+          <TextInput label="From date" type="date" value={draft.dateFrom}
+            onChange={(event) => setDraft({ ...draft, dateFrom: event.currentTarget.value })} />
+          <TextInput label="To date" type="date" value={draft.dateTo}
+            error={invalidRange ? 'Use a date on or after the start date.' : undefined}
+            onChange={(event) => setDraft({ ...draft, dateTo: event.currentTarget.value })} />
+          <TextInput label="Employee ID" placeholder="All employees" inputMode="numeric" pattern="[1-9][0-9]*"
+            maxLength={19} value={draft.createdBy}
+            onChange={(event) => setDraft({ ...draft, createdBy: event.currentTarget.value })} />
+        </SimpleGrid>
+        <Group px="md" pb="md">
+          <Button type="submit" disabled={!!invalidRange}>Apply filters</Button>
+          <Button variant="default" onClick={() => { setDraft(emptyFilters); applyFilters(emptyFilters); }}>Clear filters</Button>
+        </Group>
+      </form>
       {list.isPending ? <LoadingState /> : list.isError ? <ErrorState error={list.error} retry={() => void list.refetch()} />
         : list.data.content.length === 0 ? <EmptyState message="No matching movements." /> :
           <Table.ScrollContainer minWidth={830}><Table aria-label="Movement history">

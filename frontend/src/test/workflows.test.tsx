@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -91,6 +91,46 @@ describe('session and permissions', () => {
     page('/inventory');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('restores a valid session from storage and sends the restored JWT', async () => {
+    const fetcher = vi.fn().mockImplementation(() => json(emptyPage));
+    vi.stubGlobal('fetch', fetcher);
+    sessionStorage.setItem('stockpilot-session', JSON.stringify({
+      state: { session: { token: 'restored', email: 'saved@example.test', role: 'MANAGER', expiresAt: Date.now() + 60_000 } },
+      version: 0,
+    }));
+    await useAuth.persist.rehydrate();
+    page('/inventory');
+    expect(await screen.findByText('No items match your search.')).toBeVisible();
+    expect(fetcher.mock.calls.some(([url, options]) => url.includes('/api/items?') &&
+      new Headers(options.headers).get('Authorization') === 'Bearer restored')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Low-Stock Alerts' })).toBeVisible();
+  });
+
+  it('handles inventory loading, empty results, local validation, and a server conflict', async () => {
+    let resolveItems!: (response: Response) => void;
+    const fetcher = vi.fn((url: string, options: RequestInit) => {
+      if (options.method === 'POST') return json({ message: 'An item with this SKU already exists' }, 409);
+      return url.includes('/api/items?') ? new Promise<Response>((resolve) => { resolveItems = resolve; }) : json(emptyPage);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    useAuth.getState().signIn(session('ADMIN'), 'admin@example.test');
+    page('/inventory');
+    expect(screen.getByText('Loading…')).toBeVisible();
+    resolveItems(json(emptyPage));
+    expect(await screen.findByText('No items match your search.')).toBeVisible();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Add item/ }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Save item' }));
+    expect(dialog.getByText('Enter an item name.')).toBeVisible();
+    expect(fetcher.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(0);
+    await user.type(dialog.getByLabelText(/^Name/), 'Crate');
+    await user.type(dialog.getByLabelText(/^SKU/), 'BOX-1');
+    await user.type(dialog.getByLabelText(/^Unit/), 'each');
+    await user.click(dialog.getByRole('button', { name: 'Save item' }));
+    expect(await dialog.findByText('An item with this SKU already exists')).toBeVisible();
   });
 });
 

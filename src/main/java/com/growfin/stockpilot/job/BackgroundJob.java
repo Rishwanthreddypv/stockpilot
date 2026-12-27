@@ -17,7 +17,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "background_jobs", indexes = {
         @Index(name = "idx_job_claim", columnList = "type, status, available_at, id"),
-        @Index(name = "idx_job_lease", columnList = "type, status, lease_until, id")
+        @Index(name = "idx_job_lease", columnList = "type, status, lease_until, id"),
+        @Index(name = "idx_job_reference_status", columnList = "type, reference_id, status")
 })
 public class BackgroundJob {
 
@@ -33,6 +34,9 @@ public class BackgroundJob {
     // SEND_ALERT points to a low-stock alert, so this ID has no single-table foreign key.
     @Column(nullable = false)
     private Long referenceId;
+
+    @Column(updatable = false)
+    private String requestedBy;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -59,8 +63,13 @@ public class BackgroundJob {
     }
 
     public BackgroundJob(JobType type, Long referenceId) {
+        this(type, referenceId, null);
+    }
+
+    public BackgroundJob(JobType type, Long referenceId, String requestedBy) {
         this.type = type;
         this.referenceId = referenceId;
+        this.requestedBy = requestedBy;
     }
 
     @PrePersist
