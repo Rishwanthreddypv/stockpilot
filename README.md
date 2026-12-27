@@ -323,6 +323,10 @@ On connection and reconnection, TanStack Query refreshes the relevant REST data.
 
 For the code-reading order, start with the [frontend guide](frontend/README.md#read-the-code-in-this-order).
 
+## Milestone 9 features and verification
+
+ADMIN and MANAGER can queue another delivery attempt for a failed email on the Alerts page. Movement History supports date and employee ID filters and a CSV export of every matching movement. See the [Milestone 9 guide](docs/milestone-9.md) for retry guarantees, workflow details, coverage and mutation results, and Windows commands for the browser suite.
+
 ## Deferred work
 
 EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, and self-service password reset are deferred.

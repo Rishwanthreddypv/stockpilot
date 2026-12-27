@@ -47,6 +47,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -229,7 +230,7 @@ class LowStockAlertIntegrationTests {
         worker.runCycle();
         LowStockAlert sent = alerts.findById(alert).orElseThrow();
         assertThat(sent.getStatus()).isEqualTo(AlertStatus.SENT);
-        assertThat(sent.getSentAt()).isAfterOrEqualTo(beforeSend);
+        assertThat(sent.getSentAt()).isAfterOrEqualTo(beforeSend.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
         assertThat(sent.getLastError()).isNull();
         assertThat(jobStatus(job)).isEqualTo("COMPLETED");
 
@@ -252,7 +253,9 @@ class LowStockAlertIntegrationTests {
 
         worker.runCycle();
         assertThat(jobStatus(job)).isEqualTo("PENDING");
-        assertThat(availableAt(job)).isBetween(firstFailure.plusSeconds(10), LocalDateTime.now().plusSeconds(10));
+        // Allow for PostgreSQL's microsecond precision at the window boundaries.
+        assertThat(availableAt(job)).isBetween(firstFailure.plusSeconds(10).minusNanos(999),
+                LocalDateTime.now().plusSeconds(10).plusNanos(999));
         assertThat(alerts.findById(alert).orElseThrow().getStatus()).isEqualTo(AlertStatus.QUEUED);
         worker.runCycle();
         verify(notifier, times(1)).send(any());
@@ -260,7 +263,8 @@ class LowStockAlertIntegrationTests {
         makeDue(job);
         LocalDateTime secondFailure = LocalDateTime.now();
         worker.runCycle();
-        assertThat(availableAt(job)).isBetween(secondFailure.plusSeconds(20), LocalDateTime.now().plusSeconds(20));
+        assertThat(availableAt(job)).isBetween(secondFailure.plusSeconds(20).minusNanos(999),
+                LocalDateTime.now().plusSeconds(20).plusNanos(999));
         makeDue(job);
         worker.runCycle();
 
@@ -294,6 +298,73 @@ class LowStockAlertIntegrationTests {
         assertThat(jobStatus(job)).isEqualTo("FAILED");
         assertThat(alerts.findById(alert).orElseThrow().getStatus()).isEqualTo(AlertStatus.FAILED);
         verify(notifier).send(any());
+    }
+
+    @Test
+    void manualRetryKeepsStockAndHistoryAndOnlyOneConcurrentRequestWins() throws Exception {
+        Long item = item("LAP-01", 15);
+        apply(item, MovementType.OUT, 10, null);
+        Long alert = alerts.findAll().getFirst().getId();
+        String path = "/api/alerts/" + alert + "/retry";
+        mvc.perform(post(path).with(anonymous())).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).with(user("23").roles("STAFF"))).andExpect(status().isForbidden());
+        mvc.perform(post(path)).andExpect(status().isConflict());
+        mvc.perform(post("/api/alerts/9223372036854775807/retry")).andExpect(status().isNotFound());
+
+        var claim = queue.claimNext(JobType.SEND_ALERT).orElseThrow();
+        mvc.perform(post(path)).andExpect(status().isConflict());
+        queue.recordPermanentAlertFailure(claim);
+
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var admin = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(post(path).with(user("27").roles("ADMIN"))).andReturn().getResponse().getStatus();
+            });
+            var manager = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(post(path).with(user("28").roles("MANAGER"))).andReturn().getResponse().getStatus();
+            });
+            int adminStatus = admin.get(10, TimeUnit.SECONDS);
+            int managerStatus = manager.get(10, TimeUnit.SECONDS);
+            assertThat(java.util.List.of(adminStatus, managerStatus)).containsExactlyInAnyOrder(202, 409);
+            assertThat(jdbc.queryForObject("select requested_by from background_jobs where type = 'SEND_ALERT' and status = 'PENDING'", String.class))
+                    .isEqualTo(adminStatus == 202 ? "27" : "28");
+        }
+        assertThat(notificationJobs()).isEqualTo(2);
+        assertThat(jobStatus(claim.jobId())).isEqualTo("FAILED");
+        assertThat(alerts.findById(alert).orElseThrow().getStatus()).isEqualTo(AlertStatus.QUEUED);
+
+        worker.runCycle();
+        assertThat(alerts.findById(alert).orElseThrow().getStatus()).isEqualTo(AlertStatus.SENT);
+        mvc.perform(post(path)).andExpect(status().isConflict());
+        verify(notifier).send(any());
+        assertThat(readItem(item).getOnHand()).isEqualTo(5);
+        assertThat(alerts.count()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from stock_movements", Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void retryRejectsAnActiveJobAndUsesNormalBackoffWhenSmtpFailsAgain() throws Exception {
+        Long item = item("LAP-01", 15);
+        apply(item, MovementType.OUT, 10, null);
+        Long alert = alerts.findAll().getFirst().getId();
+        String path = "/api/alerts/" + alert + "/retry";
+        var claim = queue.claimNext(JobType.SEND_ALERT).orElseThrow();
+        jdbc.update("update low_stock_alerts set status = 'FAILED' where id = ?", alert);
+        mvc.perform(post(path)).andExpect(status().isConflict());
+        // Restore a consistent failed alert/job pair before exercising the retry.
+        jdbc.update("update background_jobs set status = 'FAILED', lease_until = null where id = ?", claim.jobId());
+        mvc.perform(post(path).with(user("28").roles("MANAGER"))).andExpect(status().isAccepted());
+        doThrow(new MailSendException("test outage")).when(notifier).send(any());
+        worker.runCycle();
+        assertThat(alerts.findById(alert).orElseThrow().getStatus()).isEqualTo(AlertStatus.QUEUED);
+        assertThat(alerts.findById(alert).orElseThrow().getLastError()).isEqualTo("Email delivery could not be completed");
+        assertThat(jdbc.queryForObject("select attempts from background_jobs where type = 'SEND_ALERT' and status = 'PENDING'", Integer.class))
+                .isEqualTo(1);
+        mvc.perform(post(path)).andExpect(status().isConflict());
+        assertThat(notificationJobs()).isEqualTo(2);
+        assertThat(readItem(item).getOnHand()).isEqualTo(5);
     }
 
     @Test

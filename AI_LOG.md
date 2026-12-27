@@ -190,3 +190,15 @@ The first live test created an item, then reported a connection error when loadi
 ## Milestone 8: SSE test compilation and existing fixtures
 
 The first SSE test compile failed because the mock response text method declares a checked encoding exception. The test now decodes the response bytes with UTF-8. The next full run passed the SSE tests but exposed a missing event-publisher mock in three existing item-service tests. Supplying the constructor dependency fixed the fixture without changing the original assertions.
+
+---
+
+## Milestone 9 verification corrections
+
+The first alert component test run looked for enum text in uppercase. StockPilot renders title-case badge labels, and the hidden filter options include uppercase values. The tests now assert on the visible badge within the alert table.
+
+The first browser run filled the searchable item field without opening the picker explicitly. The movement and retry tests waited on a detached or unavailable option. The helper now opens the picker, types the SKU, and verifies the selected value. The SMTP fault window ends as soon as the real worker records the failure, before the test continues with browser interactions.
+
+The first CSV response implementation used a servlet PrintWriter, which suppresses write errors. The export now uses a buffered UTF-8 stream writer so server-side processing can stop if the download disconnects.
+
+Under the combined verification workload, the CSV component test restored its browser URL mock before the download cleanup ran. It now verifies the revoke call before teardown. The multi-page SSE interaction test also needed a longer test deadline under that workload. Its authentication, connection-count, and cleanup assertions are unchanged.

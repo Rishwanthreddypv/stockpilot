@@ -8,9 +8,12 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.Collection;
 
 // The PostgreSQL table keeps queued work available across application restarts.
 public interface BackgroundJobRepository extends JpaRepository<BackgroundJob, Long> {
+
+    boolean existsByTypeAndReferenceIdAndStatusIn(JobType type, Long referenceId, Collection<JobStatus> statuses);
 
     // Lock the selected row until the claim commits. SKIP LOCKED lets another worker pick a different job.
     @Query(value = """

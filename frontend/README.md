@@ -58,6 +58,8 @@ See [API contract](API.md) for the existing backend routes and fields.
 
 ## Verification
 
+The [Milestone 9 guide](../docs/milestone-9.md) covers the live Playwright suite, local PostgreSQL and Mailpit setup, and the three-run verification procedure. In the app, use **Retry notification** on a failed email alert, or apply filters in Movement History before choosing **Export CSV**.
+
 ```sh
 npm run build
 npm run lint

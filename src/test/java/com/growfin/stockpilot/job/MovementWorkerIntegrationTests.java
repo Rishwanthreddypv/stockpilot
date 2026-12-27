@@ -275,7 +275,9 @@ class MovementWorkerIntegrationTests {
         JobClaim first = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         LocalDateTime firstFailure = LocalDateTime.now();
         queue.recordTechnicalFailure(first);
-        assertThat(job(jobId).availableAt()).isBetween(firstFailure.plusSeconds(10), LocalDateTime.now().plusSeconds(10));
+        // The database stores microseconds, whereas the JVM clock can report nanoseconds.
+        assertThat(job(jobId).availableAt()).isBetween(firstFailure.plusSeconds(10).minusNanos(999),
+                LocalDateTime.now().plusSeconds(10).plusNanos(999));
         assertThat(job(jobId).status()).isEqualTo(JobStatus.PENDING);
         assertThat(job(jobId).lastError()).contains("could not be completed");
         assertThat(movements.get(movementId).status()).isEqualTo(MovementStatus.PENDING);
@@ -285,7 +287,8 @@ class MovementWorkerIntegrationTests {
         JobClaim second = queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow();
         LocalDateTime secondFailure = LocalDateTime.now();
         queue.recordTechnicalFailure(second);
-        assertThat(job(jobId).availableAt()).isBetween(secondFailure.plusSeconds(20), LocalDateTime.now().plusSeconds(20));
+        assertThat(job(jobId).availableAt()).isBetween(secondFailure.plusSeconds(20).minusNanos(999),
+                LocalDateTime.now().plusSeconds(20).plusNanos(999));
 
         makeDue(jobId);
         queue.recordTechnicalFailure(queue.claimNext(JobType.PROCESS_MOVEMENT).orElseThrow());

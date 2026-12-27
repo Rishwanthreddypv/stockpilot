@@ -103,6 +103,11 @@ public class LowStockAlert {
         lastError = safeError;
     }
 
+    void requeue() {
+        status = AlertStatus.QUEUED;
+        lastError = null;
+    }
+
     public Long getId() {
         return id;
     }
