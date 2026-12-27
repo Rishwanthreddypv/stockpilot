@@ -4,6 +4,8 @@ import com.growfin.stockpilot.alert.AlertStatus;
 import com.growfin.stockpilot.alert.LowStockAlert;
 import com.growfin.stockpilot.alert.LowStockAlertRepository;
 import com.growfin.stockpilot.movement.MovementStatus;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.movement.StockMovement;
 import com.growfin.stockpilot.movement.StockMovementRepository;
 import org.springframework.stereotype.Service;
@@ -26,13 +28,15 @@ public class MovementJobQueue {
     private final StockMovementRepository movements;
     private final LowStockAlertRepository alerts;
     private final WorkerSettings settings;
+    private final ApplicationEventPublisher events;
 
     public MovementJobQueue(BackgroundJobRepository jobs, StockMovementRepository movements,
-                            LowStockAlertRepository alerts, WorkerSettings settings) {
+                            LowStockAlertRepository alerts, WorkerSettings settings, ApplicationEventPublisher events) {
         this.jobs = jobs;
         this.movements = movements;
         this.alerts = alerts;
         this.settings = settings;
+        this.events = events;
     }
 
     // Commit the claim before processing starts. No items are locked and no SMTP work happens here.
@@ -40,7 +44,13 @@ public class MovementJobQueue {
     public Optional<JobClaim> claimNext(JobType type) {
         return jobs.findClaimable(type.name(), LocalDateTime.now(), settings.maxAttempts()).map(job -> {
             if (type == JobType.PROCESS_MOVEMENT) {
-                movements.findForUpdate(job.getReferenceId()).ifPresent(StockMovement::markProcessing);
+                movements.findForUpdate(job.getReferenceId()).ifPresent(movement -> {
+                    var previous = movement.getStatus();
+                    movement.markProcessing();
+                    if (movement.getStatus() != previous) {
+                        events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
+                    }
+                });
             }
             return job.claimUntil(LocalDateTime.now().plus(Duration.ofMillis(settings.leaseDurationMs())));
         });
@@ -94,8 +104,10 @@ public class MovementJobQueue {
             job.fail(movement.getFailureReason());
         } else if (scheduleRetry(job, now, reason, true)) {
             movement.returnToPending();
+            events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
         } else {
             movement.fail(reason);
+            events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
         }
     }
 
@@ -111,6 +123,7 @@ public class MovementJobQueue {
             alert.recordRetry(reason);
         } else {
             alert.fail(reason);
+            events.publishEvent(new StockEvent(StockEvent.Type.ALERT_UPDATED, alert.getId(), alert.getStatus()));
         }
     }
 

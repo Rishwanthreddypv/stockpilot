@@ -6,6 +6,8 @@ import com.growfin.stockpilot.error.InvalidMovementRequestException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
 import com.growfin.stockpilot.error.MovementNotFoundException;
 import com.growfin.stockpilot.item.Item;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.item.ItemRepository;
 import com.growfin.stockpilot.job.BackgroundJob;
 import com.growfin.stockpilot.job.BackgroundJobRepository;
@@ -29,12 +31,15 @@ public class MovementService {
     private final ItemRepository itemRepository;
     private final BackgroundJobRepository jobRepository;
     private final TransactionTemplate creationTransaction;
+    private final ApplicationEventPublisher events;
 
     public MovementService(StockMovementRepository movementRepository, ItemRepository itemRepository,
-                           BackgroundJobRepository jobRepository, PlatformTransactionManager transactionManager) {
+                           BackgroundJobRepository jobRepository, PlatformTransactionManager transactionManager,
+                           ApplicationEventPublisher events) {
         this.movementRepository = movementRepository;
         this.itemRepository = itemRepository;
         this.jobRepository = jobRepository;
+        this.events = events;
         this.creationTransaction = new TransactionTemplate(transactionManager);
     }
 
@@ -76,6 +81,7 @@ public class MovementService {
         // The job needs the generated movement ID. Both inserts share the template transaction,
         // so a failed job insert also rolls back the movement. The worker changes onHand in a later transaction.
         jobRepository.saveAndFlush(new BackgroundJob(JobType.PROCESS_MOVEMENT, movement.getId()));
+        events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
         return new CreationResult(toResponse(movement), true);
     }
 

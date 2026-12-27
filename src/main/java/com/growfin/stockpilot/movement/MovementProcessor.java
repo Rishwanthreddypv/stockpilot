@@ -1,6 +1,8 @@
 package com.growfin.stockpilot.movement;
 
 import com.growfin.stockpilot.alert.LowStockAlertService;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.item.Item;
 import com.growfin.stockpilot.item.ItemRepository;
 import com.growfin.stockpilot.job.BackgroundJob;
@@ -20,13 +22,15 @@ public class MovementProcessor {
     private final StockMovementRepository movements;
     private final ItemRepository items;
     private final LowStockAlertService alerts;
+    private final ApplicationEventPublisher events;
 
     public MovementProcessor(BackgroundJobRepository jobs, StockMovementRepository movements, ItemRepository items,
-                             LowStockAlertService alerts) {
+                             LowStockAlertService alerts, ApplicationEventPublisher events) {
         this.jobs = jobs;
         this.movements = movements;
         this.items = items;
         this.alerts = alerts;
+        this.events = events;
     }
 
     // Commit the stock, movement result and job result together. An exception rolls all three back.
@@ -62,6 +66,7 @@ public class MovementProcessor {
             // A valid database transaction can record this business result immediately. Retrying won't fix it.
             movement.fail(failure.getMessage());
             job.fail(failure.getMessage());
+            events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
             return;
         }
 
@@ -69,5 +74,7 @@ public class MovementProcessor {
         alerts.updateEpisode(item, true);
         movement.complete(balance);
         job.complete();
+        events.publishEvent(new StockEvent(StockEvent.Type.MOVEMENT_UPDATED, movement.getId(), movement.getStatus()));
+        events.publishEvent(new StockEvent(StockEvent.Type.STOCK_UPDATED, item.getId()));
     }
 }

@@ -1,6 +1,8 @@
 package com.growfin.stockpilot.alert;
 
 import com.growfin.stockpilot.job.BackgroundJob;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.job.BackgroundJobRepository;
 import com.growfin.stockpilot.job.JobClaim;
 import com.growfin.stockpilot.job.JobType;
@@ -16,10 +18,13 @@ public class AlertDeliveryTransactions {
 
     private final BackgroundJobRepository jobs;
     private final LowStockAlertRepository alerts;
+    private final ApplicationEventPublisher events;
 
-    public AlertDeliveryTransactions(BackgroundJobRepository jobs, LowStockAlertRepository alerts) {
+    public AlertDeliveryTransactions(BackgroundJobRepository jobs, LowStockAlertRepository alerts,
+                                     ApplicationEventPublisher events) {
         this.jobs = jobs;
         this.alerts = alerts;
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -33,6 +38,7 @@ public class AlertDeliveryTransactions {
         findOwnedJob(claim).ifPresent(job -> findQueuedAlert(job).ifPresent(alert -> {
             alert.markSent();
             job.complete();
+            events.publishEvent(new StockEvent(StockEvent.Type.ALERT_UPDATED, alert.getId(), alert.getStatus()));
         }));
     }
 
@@ -53,6 +59,7 @@ public class AlertDeliveryTransactions {
             String reason = "Notification channel is not supported";
             alert.fail(reason);
             job.fail(reason);
+            events.publishEvent(new StockEvent(StockEvent.Type.ALERT_UPDATED, alert.getId(), alert.getStatus()));
         } else {
             return Optional.of(alert);
         }
