@@ -1,0 +1,12 @@
+body { background: #f4f7f6; }
+h1 { letter-spacing: -0.035em; }
+.sidebar { background: #fff; }
+.sidebar a { border-radius: var(--mantine-radius-md); }
+.sidebar a[aria-current='page'] { background: #e3f4ef; color: #115e50; font-weight: 700; }
+.table-panel { overflow: hidden; background: #fff; }
+.login-screen { min-height: 100vh; display: grid; place-items: center; background: #edf4f1; }
+.login-card { max-width: 780px; width: 100%; overflow: hidden; }
+.login-form { flex: 1; min-width: 0; padding-block: 44px; }
+.login-aside { width: 43%; background: #0b342e; color: white; flex-shrink: 0; }
+.dashboard-intro { background: #0b342e; color: white; }
+.break-word { overflow-wrap: anywhere; }

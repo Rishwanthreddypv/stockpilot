@@ -176,3 +176,17 @@ The item retrieval test also failed because JavaScript distinguished between the
 - Final Postman result: **60 assertions passed, 0 failed**.
 
 **Conclusion:** AI assisted with implementation guidance, security configuration, and automated test generation. However, practical verification exposed environment incompatibilities, incomplete setup instructions, and inaccurate test assumptions. These issues were corrected through debugging, documentation review, database inspection, and repeated Postman execution. The final security workflow was validated rather than relying solely on AI-generated output.
+
+---
+
+## Milestone 7: React test setup
+
+The first frontend test run passed eight tests and failed two. The tests used exact label text for Mantine inputs that also render a required-field marker. Test cleanup also removed the shared `ResizeObserver` stub after the first test. Matching the rendered field names and restoring the stub before each test brought the suite to ten passing tests.
+
+The first live test created an item, then reported a connection error when loading the inventory. Node Fetch received jsdom's abort signal from the query. The live test now forwards aborts through a Node signal and waits for the dialog data before asserting. The three-role workflow passed against Spring Boot and PostgreSQL.
+
+---
+
+## Milestone 8: SSE test compilation and existing fixtures
+
+The first SSE test compile failed because the mock response text method declares a checked encoding exception. The test now decodes the response bytes with UTF-8. The next full run passed the SSE tests but exposed a missing event-publisher mock in three existing item-service tests. Supplying the constructor dependency fixed the fixture without changing the original assertions.

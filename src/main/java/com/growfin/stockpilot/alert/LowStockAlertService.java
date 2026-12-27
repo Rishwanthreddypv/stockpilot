@@ -1,6 +1,8 @@
 package com.growfin.stockpilot.alert;
 
 import com.growfin.stockpilot.item.Item;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.job.BackgroundJob;
 import com.growfin.stockpilot.job.BackgroundJobRepository;
 import com.growfin.stockpilot.job.JobType;
@@ -19,11 +21,14 @@ public class LowStockAlertService {
     private final LowStockAlertRepository alerts;
     private final BackgroundJobRepository jobs;
     private final AlertSettings settings;
+    private final ApplicationEventPublisher events;
 
-    public LowStockAlertService(LowStockAlertRepository alerts, BackgroundJobRepository jobs, AlertSettings settings) {
+    public LowStockAlertService(LowStockAlertRepository alerts, BackgroundJobRepository jobs, AlertSettings settings,
+                                ApplicationEventPublisher events) {
         this.alerts = alerts;
         this.jobs = jobs;
         this.settings = settings;
+        this.events = events;
     }
 
     // The caller owns the item row lock. MANDATORY keeps the alert, job, and item update in its transaction.
@@ -36,6 +41,7 @@ public class LowStockAlertService {
             LowStockAlert alert = alerts.save(new LowStockAlert(item, settings.recipient()));
             jobs.save(new BackgroundJob(JobType.SEND_ALERT, alert.getId()));
             item.setLowStockActive(true);
+            events.publishEvent(new StockEvent(StockEvent.Type.ALERT_CREATED, alert.getId(), alert.getStatus()));
         }
     }
 

@@ -297,6 +297,32 @@ For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TE
 .\mvnw.cmd package
 ```
 
+## Live updates in the React frontend
+
+`GET /api/events/stream` opens a Server-Sent Events (SSE) connection. React uses Fetch via `@microsoft/fetch-event-source` because native `EventSource` cannot set an `Authorization` header. The existing Spring Security JWT checks authorize the Bearer header. The URL contains only the stream path.
+
+| Event | Sent when | Roles |
+| --- | --- | --- |
+| `movement.updated` | A movement is queued, starts processing, retries, completes, or fails | ADMIN, STAFF, MANAGER |
+| `stock.updated` | Confirmed stock changes or an item is created, edited, or deleted | ADMIN, STAFF, MANAGER |
+| `alert.created` | A new low-stock alert is recorded | ADMIN, MANAGER |
+| `alert.updated` | Alert delivery is marked sent or failed | ADMIN, MANAGER |
+
+Each message contains the entity ID, type, UTC timestamp, and applicable status. Alert messages are filtered on the server, which also checks the account's current role and enabled state before sending them. Spring's after-commit listener hands notifications to a bounded sender. A rolled-back transaction produces no message. Socket writes run separately from the PostgreSQL movement and email queues.
+
+The browser opens one stream per authenticated tab and aborts it on logout, token changes, or session expiry. The server sends a heartbeat every 15 seconds and renews the stream after at most two minutes or at JWT expiry, whichever comes first. It allows up to eight streams per account and 64 per instance. Temporary failures retry with delays from one to 30 seconds. A rejected JWT ends the session.
+
+On connection and reconnection, TanStack Query refreshes the relevant REST data. Each named event also refreshes its resource. The movement result panel keeps its bounded polling fallback. SSE is a best-effort, in-memory signal from one application instance. It has no replay log. Refreshing the page loads current data through REST even if events were missed.
+
+### Verify locally
+
+1. Start PostgreSQL and Spring Boot with the worker enabled. Run `docker compose up -d mailpit` for local email capture.
+2. In `frontend/`, run `npm install` and `npm run dev`. Configure `VITE_API_BASE_URL` if Spring Boot uses a nondefault port.
+3. Sign in separately in two tabs. Open Inventory in one tab. With the other, record an IN to bring an item above its reorder level, then an OUT to bring it below. Watch Inventory change without refreshing, check Low-Stock Alerts as ADMIN or MANAGER, and open the Mailpit inbox at `http://localhost:8025`.
+4. Take the Inventory tab offline temporarily using Chrome DevTools, then restore its connection. The live indicator reconnects and Inventory refetches. Sign in as STAFF to check stock access and the absence of alert navigation and alert frames.
+
+For the code-reading order, start with the [frontend guide](frontend/README.md#read-the-code-in-this-order).
+
 ## Deferred work
 
-EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, self-service password reset, and live UI updates are deferred.
+EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, and self-service password reset are deferred.

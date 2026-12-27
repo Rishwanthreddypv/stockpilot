@@ -6,6 +6,8 @@ import com.growfin.stockpilot.error.ItemHasAlertsException;
 import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
 import com.growfin.stockpilot.movement.StockMovementRepository;
+import com.growfin.stockpilot.events.StockEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -21,12 +23,15 @@ public class ItemService {
     private final ItemRepository itemRepository;
     private final StockMovementRepository movementRepository;
     private final LowStockAlertService alerts;
+    private final ApplicationEventPublisher events;
 
     // Spring passes the repository into this constructor when it creates the service.
-    public ItemService(ItemRepository itemRepository, StockMovementRepository movementRepository, LowStockAlertService alerts) {
+    public ItemService(ItemRepository itemRepository, StockMovementRepository movementRepository, LowStockAlertService alerts,
+                       ApplicationEventPublisher events) {
         this.itemRepository = itemRepository;
         this.movementRepository = movementRepository;
         this.alerts = alerts;
+        this.events = events;
     }
 
     // The write transaction commits on success and rolls back on a runtime exception.
@@ -38,7 +43,9 @@ public class ItemService {
         }
         Item item = new Item(request.sku(), request.name(), request.unit(), request.reorderLevel(), request.reorderQty());
         // Save and flush send the insert to the database now, giving the response a generated ID.
-        return toResponse(itemRepository.saveAndFlush(item));
+        Item saved = itemRepository.saveAndFlush(item);
+        events.publishEvent(new StockEvent(StockEvent.Type.STOCK_UPDATED, saved.getId()));
+        return toResponse(saved);
     }
 
     // Use the same missing-item check for reads, updates, and deletes, then return the API DTO.
@@ -72,6 +79,7 @@ public class ItemService {
         alerts.updateEpisode(item, !wasLow);
         // Flush before mapping so the update callback can refresh the timestamp when there are changes.
         itemRepository.flush();
+        events.publishEvent(new StockEvent(StockEvent.Type.STOCK_UPDATED, id));
         return toResponse(item);
     }
 
@@ -88,6 +96,7 @@ public class ItemService {
         }
         itemRepository.delete(item);
         itemRepository.flush();
+        events.publishEvent(new StockEvent(StockEvent.Type.STOCK_UPDATED, id));
     }
 
     private Item findItem(Long id) {
