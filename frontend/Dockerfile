@@ -1,7 +1,7 @@
 FROM node:22-alpine AS build
 WORKDIR /workspace
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY . .
 ARG VITE_API_BASE_URL=""
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL

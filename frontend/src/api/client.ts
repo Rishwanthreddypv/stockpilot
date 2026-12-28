@@ -2,7 +2,15 @@ import { useAuth } from '../auth/authStore';
 import type { ApiErrorBody } from './types';
 
 const defaultApiUrl = import.meta.env.DEV ? 'http://localhost:8082' : '';
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || defaultApiUrl).replace(/\/+$/, '');
+const configuredUrl = import.meta.env.VITE_API_BASE_URL || defaultApiUrl;
+
+let normalizedUrl = configuredUrl;
+
+while (normalizedUrl.endsWith('/')) {
+  normalizedUrl = normalizedUrl.slice(0, -1);
+}
+
+export const apiBaseUrl = normalizedUrl;
 
 export function rejectSession(token: string) {
   // A late response from an old request cannot clear a newer login.
