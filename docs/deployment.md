@@ -38,7 +38,9 @@ The backend Dockerfile compiles on Java 21 and runs the packaged JAR on a non-ro
 
 ## CI and quality checks
 
-StockPilot CI runs for pull requests into main and pushes to main. Its backend job uses the Maven wrapper, Java 21, and a disposable PostgreSQL service. Its frontend job uses Node 22 and npm ci, then runs TypeScript, ESLint, Vitest, and the Vite build. Download the Surefire and JaCoCo artifact from the GitHub Actions run. Reviews can require these two checks in the repository's branch protection settings.
+StockPilot CI runs for pull requests into main and pushes to main. Its backend job uses the Maven wrapper, Java 21, and a disposable PostgreSQL service. Set the repository Actions secret `CI_DB_PASSWORD` to a password dedicated to that service. The extended quality workflow uses the same secret for its disposable databases. GitHub withholds Actions secrets from fork and Dependabot pull requests by default. The PostgreSQL jobs require the secret to start. [GitHub Actions secrets](https://docs.github.com/en/code-security/reference/secret-security/secret-types)
+
+The frontend job uses Node 22 and `npm ci --ignore-scripts`, then runs the lockfile-installed TypeScript compiler, ESLint, Vitest, and the Vite build. The CI and Docker installs keep optional dependencies enabled so esbuild can load the platform binary from the lockfile. Download the Surefire and JaCoCo artifact from the GitHub Actions run. [esbuild installation](https://esbuild.github.io/getting-started/#download-a-build)
 
 Start the extended workflow manually to run PIT. It keeps the Maven configuration and 60% mutation threshold. It is deliberately separate from the pull-request workflow because it runs the integration tests against mutations serially. The optional SonarQube job runs on main when SONAR_HOST_URL is configured. Provide the HTTPS-reachable server URL and project key as repository variables SONAR_HOST_URL and SONAR_PROJECT_KEY. Store a project-scoped SONAR_TOKEN as an Actions secret. GitHub-hosted runners need network access to that server. A workstation's loopback SonarQube is only suitable for a local scanner. [SonarScanner for Maven](https://docs.sonarsource.com/sonarqube-server/latest/analyzing-source-code/scanners/sonarscanner-for-maven/)
 
@@ -52,8 +54,8 @@ $env:STOCKPILOT_TEST_DB_PASSWORD = '<disposable test database password>'
 .\mvnw.cmd --batch-mode --no-transfer-progress org.pitest:pitest-maven:mutationCoverage
 
 Set-Location frontend
-npm.cmd ci
-npm.cmd exec -- tsc --noEmit
+npm.cmd ci --ignore-scripts
+.\node_modules\.bin\tsc.cmd --noEmit
 npm.cmd run lint
 npm.cmd run test
 npm.cmd run build

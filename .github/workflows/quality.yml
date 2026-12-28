@@ -16,7 +16,7 @@ jobs:
         env:
           POSTGRES_DB: stockpilot_test
           POSTGRES_USER: stockpilot_ci
-          POSTGRES_PASSWORD: ci-disposable-only
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
         ports:
           - '5432:5432'
         options: >-
@@ -27,7 +27,7 @@ jobs:
     env:
       STOCKPILOT_TEST_DB_PORT: '5432'
       STOCKPILOT_TEST_DB_USER: stockpilot_ci
-      STOCKPILOT_TEST_DB_PASSWORD: ci-disposable-only
+      STOCKPILOT_TEST_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -57,7 +57,7 @@ jobs:
         env:
           POSTGRES_DB: stockpilot_test
           POSTGRES_USER: stockpilot_ci
-          POSTGRES_PASSWORD: ci-disposable-only
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
         ports:
           - '5432:5432'
         options: >-
@@ -68,7 +68,7 @@ jobs:
     env:
       STOCKPILOT_TEST_DB_PORT: '5432'
       STOCKPILOT_TEST_DB_USER: stockpilot_ci
-      STOCKPILOT_TEST_DB_PASSWORD: ci-disposable-only
+      STOCKPILOT_TEST_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

@@ -4,13 +4,13 @@ import type { ApiErrorBody } from './types';
 const defaultApiUrl = import.meta.env.DEV ? 'http://localhost:8082' : '';
 const configuredUrl = import.meta.env.VITE_API_BASE_URL || defaultApiUrl;
 
-let normalizedUrl = configuredUrl;
-
-while (normalizedUrl.endsWith('/')) {
-  normalizedUrl = normalizedUrl.slice(0, -1);
+// Walk backward over trailing slashes, then slice once.
+let urlEnd = configuredUrl.length;
+while (urlEnd > 0 && configuredUrl[urlEnd - 1] === '/') {
+  urlEnd--;
 }
 
-export const apiBaseUrl = normalizedUrl;
+export const apiBaseUrl = configuredUrl.slice(0, urlEnd);
 
 export function rejectSession(token: string) {
   // A late response from an old request cannot clear a newer login.
