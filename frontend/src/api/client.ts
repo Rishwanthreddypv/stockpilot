@@ -1,7 +1,16 @@
 import { useAuth } from '../auth/authStore';
 import type { ApiErrorBody } from './types';
 
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8082').replace(/\/+$/, '');
+const defaultApiUrl = import.meta.env.DEV ? 'http://localhost:8082' : '';
+const configuredUrl = import.meta.env.VITE_API_BASE_URL || defaultApiUrl;
+
+// Walk backward over trailing slashes, then slice once.
+let urlEnd = configuredUrl.length;
+while (urlEnd > 0 && configuredUrl[urlEnd - 1] === '/') {
+  urlEnd--;
+}
+
+export const apiBaseUrl = configuredUrl.slice(0, urlEnd);
 
 export function rejectSession(token: string) {
   // A late response from an old request cannot clear a newer login.

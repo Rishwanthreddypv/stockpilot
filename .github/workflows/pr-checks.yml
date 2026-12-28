@@ -1,0 +1,92 @@
+
+name: StockPilot PR Checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  commit-message:
+    name: commit-message
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Validate every PR commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" \
+            --jq '.[].commit.message | split("\n")[0]' \
+            > "$RUNNER_TEMP/commit-subjects.txt"
+
+          count=0
+          failed=0
+
+          while IFS= read -r subject; do
+            count=$((count + 1))
+
+            if [[ "$subject" =~ ^(feat|fix|docs|test|ci|refactor|chore|perf|build)(\([a-zA-Z0-9._-]+\))?!?:[[:space:]]+[^[:space:]] ]]; then
+              echo "PASS: $subject"
+            else
+              echo "FAIL: $subject"
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/commit-subjects.txt"
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "No PR commits found."
+            exit 1
+          fi
+
+          if [[ "$failed" -ne 0 ]]; then
+            echo "Commit messages must follow Conventional Commits."
+            exit 1
+          fi
+
+          echo "All $count commit messages are valid."
+
+  pr-message:
+    name: pr-message
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Validate PR title and description
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$PR_TITLE" =~ ^(feat|fix|docs|test|ci|refactor|chore|perf|build)(\([a-zA-Z0-9._-]+\))?!?:[[:space:]]+[^[:space:]] ]]; then
+            echo "Invalid PR title."
+            echo "Example: feat: complete milestone 10"
+            exit 1
+          fi
+
+          if [[ ${#PR_BODY} -lt 80 ]]; then
+            echo "PR description must contain meaningful details."
+            exit 1
+          fi
+
+          if ! grep -Eiq '^##[[:space:]]+Summary[[:space:]]*$' <<< "$PR_BODY"; then
+            echo "Missing ## Summary section."
+            exit 1
+          fi
+
+          if ! grep -Eiq '^##[[:space:]]+Testing[[:space:]]*$' <<< "$PR_BODY"; then
+            echo "Missing ## Testing section."
+            exit 1
+          fi
+
+          echo "PR title and description are valid."

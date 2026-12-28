@@ -327,6 +327,10 @@ For the code-reading order, start with the [frontend guide](frontend/README.md#r
 
 ADMIN and MANAGER can queue another delivery attempt for a failed email on the Alerts page. Movement History supports date and employee ID filters and a CSV export of every matching movement. See the [Milestone 9 guide](docs/milestone-9.md) for retry guarantees, workflow details, coverage and mutation results, and Windows commands for the browser suite.
 
+## Milestone 10 delivery and performance
+
+See the [Milestone 10 verification report](docs/milestone-10.md) for results and the file-reading order. The [deployment guide](docs/deployment.md) covers the isolated Docker Compose demo, GitHub Actions, Render configuration, rollback, and AWS architecture. The [performance report](docs/performance.md) includes the 120,000-movement benchmark and query plans.
+
 ## Deferred work
 
 EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, and self-service password reset are deferred.
