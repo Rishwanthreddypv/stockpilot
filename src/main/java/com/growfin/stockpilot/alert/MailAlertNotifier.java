@@ -8,8 +8,9 @@ import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
-
+import org.springframework.context.annotation.Profile;
 @Component
+@Profile("!prod")
 public class MailAlertNotifier implements AlertNotifier {
 
     private final JavaMailSender sender;
