@@ -15,6 +15,8 @@ npm run dev
 3. Open `http://127.0.0.1:5173` and sign in with a backend account. The backend defaults to `http://localhost:8082`. Set `VITE_API_BASE_URL` in `.env.local` if it uses another origin. The variable is a public URL, so keep credentials out of all frontend environment files. Restart Vite after changing it.
 4. If the frontend runs on a different origin, include that exact origin in the backend's `STOCKPILOT_CORS_ORIGINS`. The default already includes both Vite loopback addresses.
 
+Production builds use the site's own origin by default. For separately hosted static assets, set `VITE_API_BASE_URL` to the public HTTPS API origin before running the build. See the [deployment guide](../docs/deployment.md#render-setup) for the SPA rewrite and CORS setup.
+
 ## Roles and sessions
 
 | Feature | ADMIN | STAFF | MANAGER |

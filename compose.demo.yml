@@ -1,0 +1,62 @@
+name: stockpilot-m10
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: stockpilot_demo_m10
+      POSTGRES_USER: stockpilot_demo
+      POSTGRES_PASSWORD: ${STOCKPILOT_DEMO_DB_PASSWORD:?Set a disposable demo database password}
+    volumes:
+      - demo-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "stockpilot_demo", "-d", "stockpilot_demo_m10"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:${STOCKPILOT_DEMO_MAILPIT_PORT:-18025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 4s
+      retries: 8
+
+  backend:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      PORT: "8082"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/stockpilot_demo_m10
+      SPRING_DATASOURCE_USERNAME: stockpilot_demo
+      DB_PASSWORD: ${STOCKPILOT_DEMO_DB_PASSWORD:?Set a disposable demo database password}
+      SPRING_JPA_SHOW_SQL: "false"
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+      STOCKPILOT_JWT_SECRET: ${STOCKPILOT_JWT_SECRET:?Set a base64 JWT signing key}
+      STOCKPILOT_ADMIN_ENABLED: ${STOCKPILOT_ADMIN_ENABLED:-true}
+      STOCKPILOT_ADMIN_NAME: ${STOCKPILOT_ADMIN_NAME:-Demo Administrator}
+      STOCKPILOT_ADMIN_EMAIL: ${STOCKPILOT_ADMIN_EMAIL:-admin@example.test}
+      STOCKPILOT_ADMIN_PASSWORD: ${STOCKPILOT_ADMIN_PASSWORD:-}
+      STOCKPILOT_CORS_ORIGINS: http://localhost:${STOCKPILOT_DEMO_FRONTEND_PORT:-15170},http://127.0.0.1:${STOCKPILOT_DEMO_FRONTEND_PORT:-15170}
+    ports:
+      - "127.0.0.1:${STOCKPILOT_DEMO_BACKEND_PORT:-18082}:8082"
+    stop_grace_period: 35s
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STOCKPILOT_DEMO_FRONTEND_PORT:-15170}:8080"
+
+volumes:
+  demo-postgres:

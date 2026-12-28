@@ -49,8 +49,12 @@ public class MovementCsv {
     }
 
     private Specification<StockMovement> olderThan(StockMovement last) {
-        return (root, query, b) -> b.or(b.lessThan(root.get("createdAt"), last.getCreatedAt()),
-                b.and(b.equal(root.get("createdAt"), last.getCreatedAt()), b.lessThan(root.get("id"), last.getId())));
+        return (root, query, b) -> b.and(
+                // Give PostgreSQL an index bound so it can skip timestamps newer than the cursor.
+                b.lessThanOrEqualTo(root.get("createdAt"), last.getCreatedAt()),
+                b.or(b.lessThan(root.get("createdAt"), last.getCreatedAt()),
+                        b.and(b.equal(root.get("createdAt"), last.getCreatedAt()),
+                                b.lessThan(root.get("id"), last.getId()))));
     }
 
     private void row(Writer output, Object... values) throws IOException {
