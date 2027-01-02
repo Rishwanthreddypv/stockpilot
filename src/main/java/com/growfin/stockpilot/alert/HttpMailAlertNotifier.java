@@ -1,3 +1,4 @@
+
 package com.growfin.stockpilot.alert;
 
 import tools.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,16 +40,21 @@ public class HttpMailAlertNotifier implements AlertNotifier {
 
         this.mapper = mapper;
         this.settings = settings;
-        this.endpoint = url.replaceAll("/+$", "") + "/api/v1/send";
+        this.endpoint =
+                url.replaceAll("/+$", "") + "/api/v1/send";
 
         if (!this.endpoint.startsWith("https://")) {
-            throw new IllegalArgumentException("Mailpit requires an HTTPS URL");
+            throw new IllegalArgumentException(
+                    "Mailpit requires an HTTPS URL"
+            );
         }
 
         String credentials = username + ":" + password;
 
-        this.authorization = "Basic " + Base64.getEncoder()
-                .encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+        this.authorization = "Basic "
+                + Base64.getEncoder().encodeToString(
+                        credentials.getBytes(StandardCharsets.UTF_8)
+                );
     }
 
     @Override
@@ -71,12 +78,41 @@ public class HttpMailAlertNotifier implements AlertNotifier {
         );
 
         try {
-            Map<String, Object> payload = Map.of(
-                    "From", Map.of("Email", settings.from()),
-                    "To", List.of(Map.of("Email", notification.recipient())),
-                    "Subject", "StockPilot low stock: " + notification.sku(),
-                    "Text", body
+            Map<String, Object> payload = new HashMap<>();
+
+            // Production uses the configured system sender.
+            payload.put(
+                    "From",
+                    Map.of("Email", settings.from())
             );
+
+            // Send to the enabled ADMIN.
+            payload.put(
+                    "To",
+                    List.of(
+                            Map.of("Email", notification.recipient())
+                    )
+            );
+
+            payload.put(
+                    "Subject",
+                    "StockPilot low stock: " + notification.sku()
+            );
+
+            payload.put("Text", body);
+
+            // Identify the employee who triggered the alert.
+            if (notification.initiatorEmail() != null) {
+                payload.put(
+                        "ReplyTo",
+                        List.of(
+                                Map.of(
+                                        "Email",
+                                        notification.initiatorEmail()
+                                )
+                        )
+                );
+            }
 
             String json = mapper.writeValueAsString(payload);
 
@@ -99,8 +135,11 @@ public class HttpMailAlertNotifier implements AlertNotifier {
                 return;
             }
 
-            if (status >= 400 && status < 500
-                    && status != 408 && status != 429) {
+            if (status >= 400
+                    && status < 500
+                    && status != 408
+                    && status != 429) {
+
                 throw new PermanentFailure(
                         new IllegalStateException(
                                 "Mailpit rejected email: HTTP " + status
@@ -113,10 +152,18 @@ public class HttpMailAlertNotifier implements AlertNotifier {
             );
 
         } catch (InterruptedException e) {
+
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Email delivery interrupted", e);
+
+            throw new IllegalStateException(
+                    "Email delivery interrupted", e
+            );
+
         } catch (java.io.IOException e) {
-            throw new IllegalStateException("Mailpit unavailable", e);
+
+            throw new IllegalStateException(
+                    "Mailpit unavailable", e
+            );
         }
     }
 }

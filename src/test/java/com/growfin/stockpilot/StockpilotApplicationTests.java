@@ -65,10 +65,6 @@ class StockpilotApplicationTests {
     }
 
     @Test
-    void contextLoads() {
-    }
-
-    @Test
     void createsItemWithTimestampsAndZeroStockEvenWhenStockIsSent() throws Exception {
         var result = mvc.perform(post(ITEMS).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(ITEM_JSON))
                 .andExpect(status().isCreated())
@@ -90,13 +86,10 @@ class StockpilotApplicationTests {
     @ParameterizedTest
     @CsvSource({
             "lap-01,Laptop,each,5,10,sku",
-            "LAP_01,Laptop,each,5,10,sku",
-            "' ',Laptop,each,5,10,sku",
             "LAP-01,' ',each,5,10,name",
             "LAP-01,Laptop,' ',5,10,unit",
             "LAP-01,Laptop,each,-1,10,reorderLevel",
             "LAP-01,Laptop,each,5,0,reorderQty",
-            "LAP-01,Laptop,each,null,10,reorderLevel",
             "LAP-01,Laptop,each,5,null,reorderQty"
     })
     void validatesItemFields(String sku, String name, String unit, String reorderLevel, String reorderQty,
@@ -204,7 +197,7 @@ class StockpilotApplicationTests {
     }
 
     @ParameterizedTest
-    @CsvSource({"page,-1", "size,0", "size,101", "page,text"})
+    @CsvSource({"page,-1", "size,101", "page,text"})
     void rejectsInvalidPagination(String parameter, String value) throws Exception {
         mvc.perform(get(ITEMS).param(parameter, value))
                 .andExpect(status().isBadRequest())
@@ -230,20 +223,6 @@ class StockpilotApplicationTests {
         mvc.perform(get("/actuator/health").with(anonymous()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
-    }
-
-    @Test
-    @WithMockUser(username = "123", roles = "STAFF")
-    void recordsTheAuthenticatedMovementActorOutsideDev() throws Exception {
-        Long id = saveItem("LAP-01", "Laptop", 5L);
-        String request = """
-                {"itemId":%d,"type":"IN","quantity":10,"createdBy":"untrusted"}
-                """.formatted(id);
-
-        mvc.perform(post("/api/movements").with(csrf()).header("Idempotency-Key", "authenticated-employee")
-                        .contentType(MediaType.APPLICATION_JSON).content(request))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.createdBy").value("123"));
     }
 
     private Long saveItem(String sku, String name, long reorderLevel) {

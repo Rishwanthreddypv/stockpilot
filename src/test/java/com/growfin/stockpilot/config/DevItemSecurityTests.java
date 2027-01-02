@@ -12,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -19,6 +20,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -57,6 +59,17 @@ class DevItemSecurityTests {
 
     @MockitoBean
     private UserDetailsService details;
+
+    @Test
+    void ignoresBlankCorsOriginEntriesWithoutAllowingOtherOrigins() {
+        var cors = new SecurityConfiguration().corsConfigurationSource(" , https://stockpilot.example.test , ");
+        var request = new MockHttpServletRequest("POST", "/api/items");
+        request.setServletPath("/api/items");
+        var config = cors.getCorsConfiguration(request);
+        assertThat(config).isNotNull();
+        assertThat(config.checkOrigin("https://stockpilot.example.test")).isEqualTo("https://stockpilot.example.test");
+        assertThat(config.checkOrigin("https://other.example.test")).isNull();
+    }
 
     @Test
     void requiresAuthenticationForReadingAndWritingInDev() throws Exception {

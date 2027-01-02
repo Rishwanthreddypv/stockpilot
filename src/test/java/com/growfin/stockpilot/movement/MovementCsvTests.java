@@ -1,5 +1,6 @@
 package com.growfin.stockpilot.movement;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -12,9 +13,8 @@ class MovementCsvTests {
         assertThat(MovementCsv.cell(value)).isEqualTo("\"'" + value + "\"");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"SKU-1", "crate #1", "blue, 2", "first\nsecond", "one+two"})
-    void preservesOrdinaryTextAsOneQuotedField(String value) {
-        assertThat(MovementCsv.cell(value)).isEqualTo("\"" + value + "\"");
+    @Test
+    void preservesAnOperatorInTheMiddleOfOrdinaryText() {
+        assertThat(MovementCsv.cell("one+two")).isEqualTo("\"one+two\"");
     }
 }

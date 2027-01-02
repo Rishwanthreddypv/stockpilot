@@ -18,33 +18,78 @@ export function Employees() {
   const close = () => setDialog(null);
 
   return <Stack gap="lg">
-    <PageHeader title="Employees" description="Manage employee profiles, access, and account status."
-      action={<Button onClick={() => setDialog({ kind: 'create' })}>+ Add employee</Button>} />
+    <PageHeader
+      title="Employees"
+      description="Manage employee profiles, access, and account status."
+      action={<Button onClick={() => setDialog({ kind: 'create' })}>+ Add employee</Button>}
+    />
     <TablePanel>
-      {list.isPending ? <LoadingState /> : list.isError ? <ErrorState error={list.error} retry={() => void list.refetch()} />
-        : list.data.content.length === 0 ? <EmptyState message="No employees yet." /> :
-          <Table.ScrollContainer minWidth={620}><Table aria-label="Employees">
-            <Table.Thead><Table.Tr><Table.Th>Employee</Table.Th><Table.Th>Role</Table.Th><Table.Th>Status</Table.Th><Table.Th>Actions</Table.Th></Table.Tr></Table.Thead>
-            <Table.Tbody>{list.data.content.map((employee) => <Table.Tr key={employee.id}>
-              <Table.Td><Text size="sm" fw={650}>{employee.name}</Text><Text size="xs" c="dimmed">{employee.email}</Text></Table.Td>
-              <Table.Td><StatusBadge status={employee.role} /></Table.Td><Table.Td><StatusBadge status={employee.enabled ? 'Enabled' : 'Disabled'} /></Table.Td>
-              <Table.Td><Group gap={4} wrap="nowrap">
-                <Button variant="subtle" size="compact-sm" onClick={() => setDialog({ kind: 'view', id: employee.id })}>View</Button>
-                <Button variant="subtle" size="compact-sm" onClick={() => setDialog({ kind: 'edit', id: employee.id })}>Edit</Button>
-              </Group></Table.Td>
-            </Table.Tr>)}</Table.Tbody>
-          </Table></Table.ScrollContainer>}
+      {
+        list.isPending
+          ? <LoadingState />
+          : list.isError
+            ? <ErrorState error={list.error} retry={() => void list.refetch()} />
+            : list.data.content.length === 0
+              ? <EmptyState message="No employees yet." />
+              : <Table.ScrollContainer minWidth={620}>
+                <Table aria-label="Employees">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Employee</Table.Th>
+                      <Table.Th>Role</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Actions</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {list.data.content.map((employee) => <Table.Tr key={employee.id}>
+                      <Table.Td>
+                        <Text size="sm" fw={650}>{employee.name}</Text>
+                        <Text size="xs" c="dimmed">{employee.email}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <StatusBadge status={employee.role} />
+                      </Table.Td>
+                      <Table.Td>
+                        <StatusBadge status={employee.enabled ? 'Enabled' : 'Disabled'} />
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap={4} wrap="nowrap">
+                          <Button
+                            variant="subtle"
+                            size="compact-sm"
+                            onClick={() => setDialog({ kind: 'view', id: employee.id })}
+                          >View</Button>
+                          <Button
+                            variant="subtle"
+                            size="compact-sm"
+                            onClick={() => setDialog({ kind: 'edit', id: employee.id })}
+                          >Edit</Button>
+                        </Group>
+                      </Table.Td>
+                    </Table.Tr>)}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+      }
       {list.data && <PageControls meta={list.data.page} page={page} onChange={setPage} />}
     </TablePanel>
-    <Modal opened={dialog !== null} onClose={close} centered title={dialog?.kind === 'create' ? 'Add employee' : dialog?.kind === 'edit' ? 'Edit employee' : 'Employee details'}>
+    <Modal
+      opened={dialog !== null}
+      onClose={close}
+      centered
+      title={dialog?.kind === 'create' ? 'Add employee' : dialog?.kind === 'edit' ? 'Edit employee' : 'Employee details'}
+    >
       {dialog?.kind === 'create' && <EmployeeForm onDone={close} />}
       {dialog && dialog.kind !== 'create' && (detail.isPending ? <LoadingState /> : detail.isError
         ? <ErrorState error={detail.error} retry={() => void detail.refetch()} /> : dialog.kind === 'edit'
           ? <EmployeeForm key={detail.data.id} employee={detail.data} onDone={close} />
-          : <Details fields={[
+          : <Details
+        fields={[
             ['Name', detail.data.name], ['Email', detail.data.email], ['Role', detail.data.role],
             ['Status', detail.data.enabled ? 'Enabled' : 'Disabled'], ['Created', dateLabel(detail.data.createdAt)], ['Updated', dateLabel(detail.data.updatedAt)],
-          ]} />)}
+          ]}
+      />)}
     </Modal>
   </Stack>;
 }
@@ -69,13 +114,33 @@ function EmployeeForm({ employee, onDone }: { employee?: Employee; onDone: () =>
       notifications.show({ message: employee ? 'Employee updated.' : 'Employee created.', color: 'teal' }); onDone();
     } catch (error) { showFormError(error, form.setErrors); }
   });
-  return <form onSubmit={submit} noValidate><Stack>
-    {save.isError && <ErrorState error={save.error} />}
-    <TextInput label="Name" required maxLength={120} {...form.getInputProps('name')} />
-    <TextInput label="Email" required type="email" maxLength={254} {...form.getInputProps('email')} />
-    <Select label="Role" required allowDeselect={false} data={employee ? [...roles] : ['STAFF', 'MANAGER']} {...form.getInputProps('role')} />
-    {employee ? <Switch label="Account enabled" {...form.getInputProps('enabled', { type: 'checkbox' })} />
-      : <PasswordInput label="Initial password" required maxLength={72} autoComplete="new-password" {...form.getInputProps('password')} />}
-    <Group justify="flex-end"><Button variant="default" onClick={onDone}>Cancel</Button><Button type="submit" loading={save.isPending}>Save employee</Button></Group>
-  </Stack></form>;
+  return <form onSubmit={submit} noValidate>
+    <Stack>
+      {save.isError && <ErrorState error={save.error} />}
+      <TextInput label="Name" required maxLength={120} {...form.getInputProps('name')} />
+      <TextInput label="Email" required type="email" maxLength={254} {...form.getInputProps('email')} />
+      <Select
+        label="Role"
+        required
+        allowDeselect={false}
+        data={employee ? [...roles] : ['STAFF', 'MANAGER']}
+        {...form.getInputProps('role')}
+      />
+      {
+        employee
+          ? <Switch label="Account enabled" {...form.getInputProps('enabled', { type: 'checkbox' })} />
+          : <PasswordInput
+            label="Initial password"
+            required
+            maxLength={72}
+            autoComplete="new-password"
+            {...form.getInputProps('password')}
+          />
+      }
+      <Group justify="flex-end">
+        <Button variant="default" onClick={onDone}>Cancel</Button>
+        <Button type="submit" loading={save.isPending}>Save employee</Button>
+      </Group>
+    </Stack>
+  </form>;
 }

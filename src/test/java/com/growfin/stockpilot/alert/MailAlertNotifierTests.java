@@ -3,7 +3,10 @@ package com.growfin.stockpilot.alert;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailSendException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 
 import java.io.BufferedReader;
@@ -21,8 +24,22 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 class MailAlertNotifierTests {
+
+    @Test
+    void treatsSmtpAuthenticationFailureAsPermanent() {
+        var sender = mock(JavaMailSender.class);
+        var failure = new MailAuthenticationException("invalid test credentials");
+        doThrow(failure).when(sender).send(any(SimpleMailMessage.class));
+        var notifier = new MailAlertNotifier(sender, new AlertSettings("warehouse@example.test", "sender@example.test"));
+
+        assertThatThrownBy(() -> notifier.send(notification()))
+                .isInstanceOf(AlertNotifier.PermanentFailure.class).hasCause(failure);
+    }
 
     @Test
     void sendsPlainTextSnapshotToALocalSmtpStub() throws Exception {

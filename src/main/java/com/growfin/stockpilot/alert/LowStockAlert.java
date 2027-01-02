@@ -1,3 +1,4 @@
+
 package com.growfin.stockpilot.alert;
 
 import com.growfin.stockpilot.item.Item;
@@ -19,23 +20,30 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "low_stock_alerts", indexes = {
-        @Index(name = "idx_alert_created", columnList = "created_at, id"),
-        @Index(name = "idx_alert_item_created", columnList = "item_id, created_at, id"),
-        @Index(name = "idx_alert_status_created", columnList = "status, created_at, id")
+        @Index(name = "idx_alert_created",
+                columnList = "created_at, id"),
+        @Index(name = "idx_alert_item_created",
+                columnList = "item_id, created_at, id"),
+        @Index(name = "idx_alert_status_created",
+                columnList = "status, created_at, id")
 })
 public class LowStockAlert {
 
-    public static final String ITEM_FOREIGN_KEY = "fk_low_stock_alert_item";
+    public static final String ITEM_FOREIGN_KEY =
+            "fk_low_stock_alert_item";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(nullable = false, updatable = false, foreignKey = @ForeignKey(name = ITEM_FOREIGN_KEY))
+    @JoinColumn(
+            nullable = false,
+            updatable = false,
+            foreignKey = @ForeignKey(name = ITEM_FOREIGN_KEY)
+    )
     private Item item;
 
-    // Keep the details as they were when the alert was raised, even if the item is edited later.
     @Column(nullable = false, updatable = false)
     private String sku;
 
@@ -62,6 +70,10 @@ public class LowStockAlert {
     @Column(nullable = false, updatable = false)
     private String recipient;
 
+    // NEW: Email of the employee who triggered the alert.
+    @Column(name = "initiator_email", length = 254)
+    private String initiatorEmail;
+
     private String lastError;
 
     @Column(nullable = false, updatable = false)
@@ -72,7 +84,11 @@ public class LowStockAlert {
     protected LowStockAlert() {
     }
 
-    LowStockAlert(Item item, String recipient) {
+    LowStockAlert(
+            Item item,
+            String recipient,
+            String initiatorEmail) {
+
         this.item = item;
         this.sku = item.getSku();
         this.itemName = item.getName();
@@ -81,11 +97,21 @@ public class LowStockAlert {
         this.reorderQty = item.getReorderQty();
         this.channel = AlertChannel.EMAIL;
         this.recipient = recipient;
+        this.initiatorEmail = initiatorEmail;
         this.createdAt = LocalDateTime.now();
     }
 
     AlertNotifier.Notification notification() {
-        return new AlertNotifier.Notification(recipient, itemName, sku, onHand, reorderLevel, reorderQty, createdAt);
+        return new AlertNotifier.Notification(
+                recipient,
+                itemName,
+                sku,
+                onHand,
+                reorderLevel,
+                reorderQty,
+                createdAt,
+                initiatorEmail
+        );
     }
 
     void markSent() {
@@ -155,5 +181,4 @@ public class LowStockAlert {
     public LocalDateTime getSentAt() {
         return sentAt;
     }
-
 }

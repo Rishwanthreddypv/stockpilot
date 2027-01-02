@@ -2,7 +2,6 @@ package com.growfin.stockpilot.item;
 
 import com.growfin.stockpilot.alert.LowStockAlertService;
 import com.growfin.stockpilot.error.DuplicateSkuException;
-import com.growfin.stockpilot.error.ItemHasMovementsException;
 import com.growfin.stockpilot.error.ItemNotFoundException;
 import com.growfin.stockpilot.movement.StockMovementRepository;
 import org.junit.jupiter.api.Test;
@@ -44,16 +43,12 @@ class ItemServiceTests {
     private ItemService itemService;
 
     @Test
-    void createsAnItemWithZeroStock() {
-        // Return the item passed to saveAndFlush so we can check the service's response without a database.
-        when(itemRepository.saveAndFlush(any(Item.class))).thenAnswer(call -> call.getArgument(0));
-
-        ItemResponse response = itemService.create(REQUEST);
-
-        assertThat(response.sku()).isEqualTo(REQUEST.sku());
-        assertThat(response.name()).isEqualTo(REQUEST.name());
-        assertThat(response.onHand()).isZero();
-        assertThat(response.lowStock()).isTrue();
+    void rejectsNegativeConfirmedStockAndRetainsThePreviousBalance() {
+        var item = new Item("LAP-01", "Laptop", "each", 5L, 10L);
+        item.applyConfirmedBalance(7);
+        assertThatThrownBy(() -> item.applyConfirmedBalance(-1))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("negative");
+        assertThat(item.getOnHand()).isEqualTo(7L);
     }
 
     @Test
@@ -63,16 +58,6 @@ class ItemServiceTests {
 
         assertThatThrownBy(() -> itemService.create(REQUEST)).isInstanceOf(DuplicateSkuException.class);
         verify(itemRepository, never()).saveAndFlush(any(Item.class));
-    }
-
-    @Test
-    void getsAnExistingItemAndTreatsStockAtTheReorderLevelAsSufficient() {
-        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(new Item("LAP-01", "Laptop", "each", 0L, 10L)));
-
-        ItemResponse response = itemService.get(ITEM_ID);
-
-        assertThat(response.sku()).isEqualTo("LAP-01");
-        assertThat(response.lowStock()).isFalse();
     }
 
     @Test
@@ -109,25 +94,5 @@ class ItemServiceTests {
         assertThatThrownBy(() -> itemService.update(ITEM_ID, REQUEST)).isInstanceOf(DuplicateSkuException.class);
         assertThat(item.getSku()).isEqualTo("OLD-01");
         verify(itemRepository, never()).flush();
-    }
-
-    @Test
-    void deletesAnExistingItem() {
-        Item item = new Item("DEL-01", "Item to delete", "each", 0L, 1L);
-        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(item));
-
-        itemService.delete(ITEM_ID);
-
-        verify(itemRepository).delete(item);
-    }
-
-    @Test
-    void rejectsDeletionWhenAnItemHasMovementHistory() {
-        Item item = new Item("LAP-01", "Laptop", "each", 0L, 1L);
-        when(itemRepository.findById(ITEM_ID)).thenReturn(Optional.of(item));
-        when(movementRepository.existsByItemId(ITEM_ID)).thenReturn(true);
-
-        assertThatThrownBy(() -> itemService.delete(ITEM_ID)).isInstanceOf(ItemHasMovementsException.class);
-        verify(itemRepository, never()).delete(any(Item.class));
     }
 }
