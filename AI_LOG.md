@@ -1,204 +1,82 @@
-# AI_LOG.md — StockPilot
+
+# AI Assistance Log — StockPilot
 
 ## Purpose
 
-This document records mistakes, incorrect assumptions, or incomplete suggestions made by AI tools during the development of StockPilot, along with how they were identified and corrected.
+This document records five significant challenges encountered during StockPilot development, testing, and deployment. It explains how AI-assisted guidance was evaluated against actual logs, source code, and test results.
 
-The purpose is to demonstrate that AI-generated suggestions were reviewed, tested, and verified rather than accepted blindly.
+## 1. Local Mailpit SMTP Port Mismatch
 
----
+**Task:** Test low-stock email notifications locally using Spring Boot and Mailpit.
 
-## Entry 1 — Spring Security Authentication Complicated Item API Testing
+**Problem:** The application was configured to connect to `localhost:1025`, while the Docker Mailpit container exposed SMTP on host port `11026`. Spring Boot also started before Mailpit was available, causing notification delivery failures.
 
-**Milestone:** 2 — Item Management  
-**Area:** Spring Security, REST APIs, Postman  
-**AI Tool:** ChatGPT / Codex
+**AI Assistance:** AI helped distinguish between the container's internal SMTP port and the port exposed to Windows.
 
-### 1. What AI suggested
+**Correction:** Configured the local Spring Boot process to connect to `127.0.0.1:11026` and used the existing failed-notification retry functionality.
 
-During the initial project setup, AI recommended including Spring Security even though JWT authentication had not yet been implemented.
+**Lesson Learned:** Docker container ports and host ports are different. External service availability must be verified independently of application startup.
 
-When Item CRUD testing began, AI initially suggested using Spring Boot's automatically generated password with HTTP Basic authentication in Postman.
+## 2. Render PostgreSQL Schema Validation Failure
 
-### 2. What went wrong
+**Task:** Deploy the updated backend to Render.
 
-The Postman collection repeatedly returned `401 Unauthorized`, preventing Item CRUD tests from running successfully.
+**Problem:** Deployment failed with:
 
-The troubleshooting also became unnecessarily complicated because AI initially focused on Postman variables and authentication headers rather than separating business functionality testing from security implementation.
+`Schema validation: missing column [initiator_email] in table [low_stock_alerts]`
 
-Additionally, Spring Boot generated a new temporary password when the application restarted, causing previously configured credentials to become outdated.
+Local development used Hibernate schema updates, but production used `ddl-auto=validate`, which does not create missing columns.
 
-### 3. How I identified the problem
+**AI Assistance:** AI helped interpret the Hibernate exception and identify the required schema change. We checked the actual Java entity mapping before preparing SQL.
 
-I inspected the Spring Boot logs and Postman responses.
+**Correction:** Added the nullable `initiator_email VARCHAR(254)` column to Render PostgreSQL without deleting existing records.
 
-I also tested `GET /api/items` using PowerShell with Basic authentication, which returned `200 OK`.
+**Verification:** The database correction succeeded.
 
-This confirmed that the backend was accessible and helped isolate the problem to authentication configuration rather than PostgreSQL or the Item API implementation.
+**Lesson Learned:** Production database changes require controlled schema migrations. Successful local execution does not guarantee schema compatibility after deployment.
 
-### 4. How I corrected it
+## 3. Playwright End-to-End Test Failures
 
-I adopted a development-only Spring Security configuration that permits unauthenticated access to Item APIs during local development.
+**Task:** Automate critical inventory movement and alert workflows.
 
-I ran the application using the `dev` profile and configured the Postman collection to use `No Auth`.
+**Problem:** Some browser tests failed when attempting to select items from a searchable Mantine component. The automation tried interacting with an option before the picker was properly opened or available.
 
-After this change, the Postman collection completed successfully with **33 passing assertions**.
+**AI Assistance:** AI-assisted test generation initially made assumptions about how the searchable component behaved. Browser test failures revealed that the interaction sequence was incorrect.
 
-The development security exception must remain restricted to local testing. The final application will use JWT authentication and role-based authorization.
+**Correction:** Updated the test helper to open the item picker, enter the SKU, wait for the matching option, and confirm the selected item. Adjusted asynchronous test synchronization where necessary.
 
-### 5. What I learned
+**Lesson Learned:** Reliable E2E tests must interact with the UI as users do. Waiting for visible and actionable elements is more reliable than assuming elements are immediately available.
 
-- Adding Spring Security automatically protects API endpoints unless the security configuration specifies otherwise.
-- HTTP `401 Unauthorized` indicates an authentication problem, not necessarily a failure in business logic or database connectivity.
-- Spring Boot's generated development password can change after an application restart.
-- Development-only security configurations can help isolate functional testing, but they must never be enabled in production.
-- AI recommendations should be verified against actual application logs, API responses, and test results.
+## 4. Redundant SonarQube GitHub Actions Workflow
 
-**Final Outcome:** Resolved — 33 Postman assertions passed.
+**Task:** Maintain automated code quality verification and deployment checks.
 
----
+**Problem:** The repository contained a custom SonarQube workflow requiring a local Windows self-hosted runner. GitHub Actions remained queued when the runner was offline, even though SonarQube Cloud was already performing code analysis.
 
+**AI Assistance:** Investigation identified the difference between the custom local SonarQube workflow and the independent SonarQube Cloud integration.
 
-## Entry 2 — SMTP downtime affected inventory health
+**Correction:** Removed the redundant `.github/workflows/sonarqube.yml` workflow while preserving backend CI, frontend CI, SonarQube Cloud, and existing quality settings.
 
-Adding Spring Boot Mail automatically added an SMTP check to the public health endpoint. The Milestone 5 test run returned 503 from `/actuator/health` when Mailpit was stopped, even though PostgreSQL and the inventory API were available.
+**Lesson Learned:** Duplicate CI workflows add unnecessary maintenance and infrastructure dependencies. Automated pipelines should minimize redundant checks and avoid depending on developer machines when equivalent cloud-based checks are available.
 
-Disabled the SMTP health contributor to keep the inventory health check independent of email delivery. Notification jobs still track and retry delivery failures. The existing health test remains part of the regression suite.
+## 5. PIT Mutation Testing Timeout
 
-# Milestone 6 — AI Assistance Log
+**Task:** Evaluate the effectiveness of StockPilot's JUnit tests using PIT mutation testing.
 
-## Entry 1: Incompatible PowerShell Command for JWT Secret Generation
+**Problem:** PIT encountered `Minion exited abnormally due to TIMED_OUT` during a long-running mutation analysis under Java 27. Some Minion JVMs remained alive after their parent processes exited.
 
-**Task:** Configure the JWT signing secret required to start StockPilot.
+**AI Assistance:** Initial investigation considered whether StockPilot's tests leaked executor threads. Further inspection of Java thread dumps and PIT 1.31.1 bytecode identified PIT's internal timeout executor as the strongest explanation for the lingering non-daemon thread.
 
-**AI suggestion:** The AI initially suggested using:
+**Correction / Investigation:** Examined the Minion processes, thread states, test executor cleanup, and PIT settings. Switched local Maven execution to Java 21 to match CI. The initial Java 21 attempt reported 60 baseline tests that did not pass; a subsequent verbose mutation run progressed and produced `KILLED` and `SURVIVED` results.
 
-```powershell
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($key)
-```
+**Verification:** A complete successful result for the latest PIT run had not yet been established at the time of this log.
 
-**Problem encountered:** PowerShell reported that `RandomNumberGenerator` did not contain a method named `Fill`. The command was incompatible with the Windows PowerShell/.NET environment being used.
-
-**How I identified the problem:** I executed the command and examined the `MethodNotFound` error.
-
-**Correction:** I used the compatible `RandomNumberGenerator.Create()` and `GetBytes()` methods to generate 32 cryptographically secure random bytes, then converted them to Base64.
-
-**What I learned:** AI-generated commands may depend on specific runtime versions. Cryptographic configuration must be compatible with the actual execution environment, and a failed random-number generation command must not be treated as producing a valid secret.
+**Lesson Learned:** Mutation testing measures the strength of existing tests, but its execution depends on test stability, Java compatibility, and the mutation-testing framework itself. Tool-related failures should be investigated before changing production code or weakening quality thresholds.
 
 ---
 
-## Entry 2: Missing ADMIN Bootstrap Enable Flag
+## Conclusion
 
-**Task:** Initialize the first ADMIN account for JWT authentication testing.
+AI assistance helped diagnose configuration mistakes, interpret complex logs, improve automated tests, and simplify infrastructure. However, AI-generated recommendations were not treated as automatically correct. Solutions were checked against real application behavior, test output, database mappings, and deployment evidence.
 
-**AI suggestion:** The AI initially instructed me to configure the ADMIN email, name, and password, but omitted the bootstrap enable flag.
-
-**Problem encountered:** Spring Boot started successfully, but ADMIN login returned `401 INVALID_CREDENTIALS`. A PostgreSQL query confirmed that the `app_users` table contained no users.
-
-**How I identified the problem:** I checked the database and reviewed the project's README configuration documentation.
-
-The README specified:
-
-```properties
-STOCKPILOT_ADMIN_ENABLED=false
-```
-
-The bootstrap feature was disabled by default.
-
-**Correction:** I explicitly configured:
-
-```powershell
-$env:STOCKPILOT_ADMIN_ENABLED = 'true'
-```
-
-I then supplied the initial ADMIN credentials and restarted Spring Boot. The ADMIN account was created, and login returned `200 OK`.
-
-**What I learned:** Authentication errors can be caused by missing account initialization rather than incorrect credentials. AI recommendations must be checked against the application's actual configuration and documentation.
-
----
-
-## Entry 3: Incorrect Assertions in the AI-Generated Postman Collection
-
-**Task:** Verify JWT authentication and role-based authorization using the Milestone 6 Postman collection.
-
-**AI-generated mistakes:**
-
-1. The health-check test assumed that all JSON responses use `application/json`.
-2. The item retrieval test compared a string item ID with a numeric item ID.
-
-**Problem encountered:** The first collection run produced 58 passing assertions and 2 failing assertions.
-
-The Spring Boot Actuator health endpoint returned a vendor-specific JSON content type:
-
-```text
-application/vnd.spring-boot.actuator.v3+json
-```
-
-The item retrieval test also failed because JavaScript distinguished between the string `"12"` and the number `12`.
-
-**How I identified the problem:** I inspected the Postman Runner's failed assertions and compared them with the actual HTTP responses.
-
-**Correction:**
-
-- Updated the health-check assertion to accept JSON-compatible media types ending in `+json`.
-- Converted both item IDs to strings before comparing them.
-
-**What I learned:** Automated tests can fail because of incorrect test assumptions even when the API behaves correctly. Tests should validate the intended API contract without imposing unnecessary formatting or type assumptions.
-
----
-
-## Entry 4: Reusing Test Data Across Postman Collection Runs
-
-**Task:** Rerun the complete security collection after correcting the assertions.
-
-**AI-generated limitation:** The collection retained generated test variables between runs instead of always creating a fresh test dataset.
-
-**Problem encountered:** A subsequent run produced 42 passing and 18 failing assertions. The retained variables caused the collection to reuse previously generated account details, inventory identifiers, and idempotency keys.
-
-**How I identified the problem:** I reviewed the collection variables and recognized that the same test data was being reused.
-
-**Correction:** I cleared the generated test variables while preserving the base URL and ADMIN credentials. The collection then generated fresh test data.
-
-**Final result:** All 60 Postman assertions passed.
-
-**What I learned:** Repeatable API testing requires proper test-data isolation. A collection should generate unique data for each run or explicitly clean up its previous data to avoid conflicts with database uniqueness constraints and idempotency rules.
-
----
-
-## Milestone 6 Verification Summary
-
-- JWT-based ADMIN login: Verified.
-- ADMIN, STAFF, and MANAGER role-based permissions: Verified through Postman.
-- Missing and invalid JWT handling: Verified.
-- Unauthorized and forbidden API access: Verified.
-- AI-generated Postman assertions: Corrected.
-- Postman collection rerun issues: Resolved.
-- Final Postman result: **60 assertions passed, 0 failed**.
-
-**Conclusion:** AI assisted with implementation guidance, security configuration, and automated test generation. However, practical verification exposed environment incompatibilities, incomplete setup instructions, and inaccurate test assumptions. These issues were corrected through debugging, documentation review, database inspection, and repeated Postman execution. The final security workflow was validated rather than relying solely on AI-generated output.
-
----
-
-## Milestone 7: React test setup
-
-The first frontend test run passed eight tests and failed two. The tests used exact label text for Mantine inputs that also render a required-field marker. Test cleanup also removed the shared `ResizeObserver` stub after the first test. Matching the rendered field names and restoring the stub before each test brought the suite to ten passing tests.
-
-The first live test created an item, then reported a connection error when loading the inventory. Node Fetch received jsdom's abort signal from the query. The live test now forwards aborts through a Node signal and waits for the dialog data before asserting. The three-role workflow passed against Spring Boot and PostgreSQL.
-
----
-
-## Milestone 8: SSE test compilation and existing fixtures
-
-The first SSE test compile failed because the mock response text method declares a checked encoding exception. The test now decodes the response bytes with UTF-8. The next full run passed the SSE tests but exposed a missing event-publisher mock in three existing item-service tests. Supplying the constructor dependency fixed the fixture without changing the original assertions.
-
----
-
-## Milestone 9 verification corrections
-
-The first alert component test run looked for enum text in uppercase. StockPilot renders title-case badge labels, and the hidden filter options include uppercase values. The tests now assert on the visible badge within the alert table.
-
-The first browser run filled the searchable item field without opening the picker explicitly. The movement and retry tests waited on a detached or unavailable option. The helper now opens the picker, types the SKU, and verifies the selected value. The SMTP fault window ends as soon as the real worker records the failure, before the test continues with browser interactions.
-
-The first CSV response implementation used a servlet PrintWriter, which suppresses write errors. The export now uses a buffered UTF-8 stream writer so server-side processing can stop if the download disconnects.
-
-Under the combined verification workload, the CSV component test restored its browser URL mock before the download cleanup ran. It now verifies the revoke call before teardown. The multi-page SSE interaction test also needed a longer test deadline under that workload. Its authentication, connection-count, and cleanup assertions are unchanged.
+These experiences reinforced the importance of **independent verification, controlled changes, reproducible testing, and preserving existing application functionality**.
