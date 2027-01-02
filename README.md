@@ -1,336 +1,275 @@
 # StockPilot
 
-StockPilot is a warehouse inventory and low-stock alert system. Milestone 2 adds item CRUD, case-insensitive SKU and name search, low-stock filtering, and paginated listing.
+**Inventory management, asynchronous stock processing, and low-stock notifications.**
 
-New items start with zero stock. The item API can change an item's SKU, name, unit and reorder settings. An item is low on stock when `onHand < reorderLevel`.
+StockPilot is a full-stack warehouse inventory application built with **Spring Boot, React, TypeScript, and PostgreSQL**. It supports role-based access, item management, auditable stock movements, a durable database-backed job queue, low-stock alert episodes, email notification retries, live UI updates, and movement-history reporting.
 
-Milestone 3 records stock movements and queues a durable PostgreSQL job for each new movement. The API leaves the stock quantity as it was until a worker processes the movement.
+> **Project focus:** Reliable inventory changes under concurrent requests. Stock movements are accepted as pending work, processed by a background worker, and committed atomically so duplicate requests and simultaneous updates do not corrupt stock balances.
 
-Milestone 4 runs the stock worker and applies accepted movements asynchronously.
+## Live application
 
-Milestone 5 records low-stock alert history and queues email notifications in PostgreSQL.
+- **Frontend:** https://stockpilot-frontend-o9ux.onrender.com/login
+- **Backend health:** https://stockpilot-backend-z916.onrender.com/actuator/health
+- **Repository:** https://github.com/Rishwanthreddypv/stockpilot
 
-Milestone 6 adds JWT authentication and role-based access to the existing APIs.
+The deployed services may take time to wake up on Render's free tier. A successful health response reports `{"status":"UP"}`. The public frontend still requires valid user credentials for protected actions.
 
-## Run the backend
+## Features
 
-Use JDK 21 and PostgreSQL. The defaults are database `stockpilot_db`, port 5433, and user `postgres`. Create the database if needed and set its password in your shell. The first startup also needs a JWT signing key and an initial administrator.
+| Area | Capabilities |
+| --- | --- |
+| Authentication | JWT Bearer authentication, BCrypt password hashes, ADMIN / MANAGER / STAFF authorization |
+| Inventory | Create, edit, delete, search by SKU/name, low-stock filtering, pagination |
+| Movements | IN, OUT, manager-authorized ADJUSTMENT, history, status tracking, idempotent submission |
+| Processing | PostgreSQL-backed jobs, asynchronous worker, claim leases, retries, crash recovery |
+| Stock integrity | Transactions, pessimistic row locks, `FOR UPDATE SKIP LOCKED`, insufficient-stock checks |
+| Alerts | Low-stock episodes, alert history, retry failed email delivery, audit information |
+| Reporting | Movement-history filters by item, type, status, date, and employee ID; CSV export |
+| Live UI | Authenticated Server-Sent Events (SSE) with React Query refresh and REST fallback |
+| Quality | JUnit, Mockito, integration tests, JaCoCo, PIT, Vitest, Playwright, GitHub Actions, SonarQube Cloud |
+
+### Role permissions
+
+| Action | ADMIN | MANAGER | STAFF |
+| --- | :---: | :---: | :---: |
+| View inventory and movement history | ✓ | ✓ | ✓ |
+| Create, edit, or delete inventory items | ✓ | — | — |
+| Submit IN and OUT movements | ✓ | ✓ | ✓ |
+| Submit ADJUSTMENT movements | — | ✓ | — |
+| View alerts and retry failed notifications | ✓ | ✓ | — |
+| Create and manage employee accounts | ✓ | — | — |
+
+Authorization is enforced on the backend; hiding a control in React is not a security boundary. In particular, **all `/api/users` endpoints are ADMIN-only**.
+
+## Technology stack
+
+- **Backend:** Java 21, Spring Boot 4.2.1, Spring Security, Spring Data JPA / Hibernate, Maven
+- **Database:** PostgreSQL, including row locking and database-backed job persistence
+- **Frontend:** React, TypeScript, Vite, Mantine, TanStack Query, React Router
+- **Email:** Spring Mail / SMTP for local development; HTTP-based Mailpit delivery in the Render `prod` profile
+- **Testing and delivery:** JUnit 5, Mockito, MockMvc, JaCoCo, PIT, Vitest, Playwright, GitHub Actions, SonarQube Cloud, Render
+
+## Architecture
+
+```text
+React + TypeScript (Vite, Mantine, TanStack Query)
+      │ JWT-authenticated REST + fetch-based SSE
+      ▼
+Spring Boot API (authentication, role checks, validation)
+      ├── Items / Users / Movements / Alerts / Reporting
+      ├── PostgreSQL (items, movements, jobs, alerts, users)
+      └── Scheduled background worker
+             ├── PROCESS_MOVEMENT → validate stock → commit balance + movement + job
+             └── SEND_ALERT       → deliver email → record delivery status
+
+After database commits, SSE events signal the frontend to refetch current REST data.
+```
+
+### Stock movement lifecycle
+
+1. An authenticated user submits `POST /api/movements` with an `Idempotency-Key`.
+2. The service creates a **PENDING** movement and durable `PROCESS_MOVEMENT` job in PostgreSQL; **confirmed stock does not change on submission**.
+3. The worker claims eligible jobs using `FOR UPDATE SKIP LOCKED` and a bounded lease.
+4. In a separate transaction, processing locks the job, movement, and item; verifies claim ownership and available stock; updates records atomically.
+5. The movement becomes **COMPLETED** or **FAILED**. Unexpected technical failures can be retried; expired leases are recovered by later polling cycles.
+6. Entering a new low-stock episode creates an alert and queues separate email delivery work. Email failure **does not roll back** a successful stock movement.
+
+`PENDING → PROCESSING → COMPLETED / FAILED` represents the movement lifecycle. Replaying the same request with the same idempotency key returns the existing movement rather than deducting/adding stock twice. Reusing that key with different request content produces a conflict.
+
+**Low stock** means `onHand < reorderLevel` (equality is *not* low stock). Alert episodes avoid generating a new alert for every further movement while the item remains below its threshold.
+
+## Prerequisites
+
+- JDK **21** and Maven (or the included Maven wrapper)
+- Node.js and npm (use a version compatible with the frontend's `package.json`)
+- PostgreSQL
+- Docker Desktop if you want local Mailpit email capture
+
+The examples below use **Windows PowerShell** and the project's established local ports. Change them to suit your environment.
+
+## Run locally
+
+### 1. Database and backend
+
+Create a local PostgreSQL database called `stockpilot_db`. The example connection uses `localhost:5433`, user `postgres`.
 
 ```powershell
-createdb -h localhost -p 5433 -U postgres stockpilot_db
-$databasePassword = Read-Host "PostgreSQL password" -AsSecureString
-$env:DB_PASSWORD = [pscredential]::new('postgres', $databasePassword).GetNetworkCredential().Password
+# Run from the repository root
+cd C:\Users\rishw\Downloads\stockpilot
+
+# Supply the password only in the current terminal session
+$dbPassword = Read-Host 'PostgreSQL password' -AsSecureString
+$env:DB_PASSWORD = [pscredential]::new('postgres', $dbPassword).GetNetworkCredential().Password
+
+# Generate a cryptographically random Base64 JWT secret (32 bytes)
 $key = New-Object byte[] 32
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($key)
 $rng.Dispose()
 $env:STOCKPILOT_JWT_SECRET = [Convert]::ToBase64String($key)
+
+# Only for creating the first ADMIN account on a fresh database
 $env:STOCKPILOT_ADMIN_ENABLED = 'true'
-$env:STOCKPILOT_ADMIN_NAME = Read-Host "Initial admin name"
-$env:STOCKPILOT_ADMIN_EMAIL = Read-Host "Initial admin email"
-$adminPassword = Read-Host "Initial admin password (at least 12 characters)" -AsSecureString
+$env:STOCKPILOT_ADMIN_NAME = Read-Host 'Initial admin name'
+$env:STOCKPILOT_ADMIN_EMAIL = Read-Host 'Initial admin email'
+$adminPassword = Read-Host 'Initial admin password' -AsSecureString
 $env:STOCKPILOT_ADMIN_PASSWORD = [pscredential]::new('admin', $adminPassword).GetNetworkCredential().Password
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+
+.\mvnw.cmd spring-boot:run
 ```
 
-On macOS or Linux, generate a key with `openssl rand -base64 32`, set the same environment variables, and run `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev`. The application serves requests at `http://localhost:8082`. Override the database URL and username with `SPRING_DATASOURCE_URL` and `SPRING_DATASOURCE_USERNAME`.
+If you already have an ADMIN account, **do not bootstrap another**. Keep the JWT key stable for the same deployment rather than regenerating it each restart. After initial setup, disable bootstrap and clear bootstrap credentials from your environment. Never commit secrets to Git.
 
-Keep the signing key outside the repository and reuse it across restarts of the same deployment. Once the administrator exists, set `STOCKPILOT_ADMIN_ENABLED=false` and remove the bootstrap password from the startup environment. The account is stored in PostgreSQL with a BCrypt hash. Bootstrap never overwrites an existing account.
+The backend normally serves at **http://localhost:8082**, with health at **http://localhost:8082/actuator/health**. Override your connection settings with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `DB_PASSWORD` as appropriate.
 
-## Authentication and permissions
+### 2. Start Mailpit (optional, for local email testing)
 
-`GET /actuator/health` is the only public operational endpoint. `POST /api/auth/login` is public so employees can obtain credentials. Inventory, movement, alert, and employee APIs require authentication in every profile, including `dev`.
+The actual SMTP **host port** depends on how you launched Mailpit:
 
-Authentication verifies the employee's identity. Spring Security checks the email and password against the stored BCrypt hash. The login response contains a signed JWT with the immutable account ID as its subject, the issuer, the role, and issue and expiration timestamps. Resource Server validates the signature, algorithm, issuer, and expiry before consulting PostgreSQL for the current enabled status and role. A token with a role that no longer matches receives 401. The employee must log in again. Authorization checks what that verified account can do. [Spring Security JWT documentation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
-
-The API is stateless. Send `Authorization: Bearer <accessToken>` with each protected request. Browsers only send this header when the client adds it, so the cookie-based CSRF mechanism is unnecessary here. Use HTTPS for deployments. Missing or invalid tokens return 401. Verified accounts without the required role receive 403.
-
-| Action | ADMIN | STAFF | MANAGER |
-| --- | --- | --- | --- |
-| View items and movement history | Yes | Yes | Yes |
-| Create, update, or delete items | Yes | | |
-| Record IN or OUT | Yes | Yes | Yes |
-| Record ADJUSTMENT | | | Yes |
-| View alert history | Yes | | Yes |
-| Manage employee accounts | Yes | | |
-
-### Login and Postman
-
-Send `POST /api/auth/login` with **No Auth** and a JSON body containing `email` and `password`. The response contains `accessToken`, `tokenType`, `expiresIn` (seconds), and `role`. Invalid credentials and disabled accounts return the same 401 response. Email matching strips leading and trailing whitespace and lowercases with a locale-independent rule.
-
-1. Log in with the bootstrap administrator's credentials. In the login request's Post-response tab, use `if (pm.response.code === 200) pm.collectionVariables.set("accessToken", pm.response.json().accessToken);`.
-2. Set collection authorization to Bearer Token `{{accessToken}}` and have protected requests inherit it. For the PowerShell API examples below, store your login result's `accessToken` in `$token`.
-3. As ADMIN, create STAFF and MANAGER accounts. Log in as STAFF and verify that item listing and IN/OUT succeed while item creation, adjustments, user management, and alerts return 403.
-4. Log in as MANAGER and submit an ADJUSTMENT with both direction and reason. Check its status at the returned `Location`.
-5. Send a request without a token, then with an invalid token. Both return 401. For an expiry check, restart locally with `STOCKPILOT_JWT_TTL=5s`, log in, wait for expiry, and use that token. Restore the normal lifetime afterwards.
-
-Use local Postman values or a vault for passwords and tokens. Keep them out of exports.
-
-### Employee accounts
-
-| Method | Path | Purpose |
+| Mailpit setup | SMTP from Windows | Web inbox |
 | --- | --- | --- |
-| POST | `/api/users` | Create an employee and return 201 with a `Location` header |
-| GET | `/api/users` | List employees with zero-based `page` and `size` (default 20, maximum 100) |
-| GET | `/api/users/{id}` | Read a profile |
-| PUT | `/api/users/{id}` | Update `name`, `email`, `role`, and `enabled` |
+| Project Docker Compose service | `localhost:1025` | http://localhost:8025 |
+| Existing StockPilot E2E container (`stockpilot-m10-e2e-mailpit`) | `127.0.0.1:11026` | http://localhost:18026 |
 
-All four routes require ADMIN. Create requests take `name`, `email`, `password`, and `role`. New accounts start enabled. Choose a password with at least 12 characters and at most 72 UTF-8 bytes. A transaction-scoped PostgreSQL lock protects the last enabled ADMIN from simultaneous demotions or disables. User responses omit password hashes. Movement audit entries store the authenticated account's ID as a string. Earlier audit values are preserved.
+For the project Compose service:
 
-| Environment setting | Default or purpose |
-| --- | --- |
-| `STOCKPILOT_JWT_SECRET` | Required Base64 random key of at least 32 decoded bytes |
-| `STOCKPILOT_JWT_ISSUER` | `https://stockpilot.local` |
-| `STOCKPILOT_JWT_TTL` | `1h`, configurable from one second to 24 hours |
-| `STOCKPILOT_ADMIN_ENABLED` | `false`, enable only when bootstrapping |
-| `STOCKPILOT_ADMIN_NAME`, `STOCKPILOT_ADMIN_EMAIL`, `STOCKPILOT_ADMIN_PASSWORD` | Required when bootstrap is enabled |
-| `STOCKPILOT_CORS_ORIGINS` | Comma-separated frontend origins. Defaults to `http://localhost:5173,http://127.0.0.1:5173`. |
+```powershell
+docker compose up -d mailpit
+```
 
-The application does not store tokens or issue refresh tokens. Signing key rotation expires all current tokens. Account disabling and role mismatches are checked on every request. Re-enabling an account with the same role can make an older unexpired token usable again. Production deployments should rate-limit login at the edge.
+For the existing E2E container instead:
 
+```powershell
+docker start stockpilot-m10-e2e-mailpit
+Test-NetConnection 127.0.0.1 -Port 11026
+```
 
-## Item API
+When starting Spring Boot **on Windows** against the E2E container, set these **before** running Maven:
 
-| Method | Path | Result |
+```powershell
+$env:SPRING_MAIL_HOST = '127.0.0.1'
+$env:SPRING_MAIL_PORT = '11026'
+```
+
+Do not confuse Docker's internal port `1025` with the mapped Windows host port `11026`. The Render production notifier follows a separate HTTP path and is not required for local demonstrations.
+
+### 3. Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open **http://localhost:5173**. Configure `VITE_API_BASE_URL` if your backend is not at the frontend's expected API address. Log in with your ADMIN account, then create MANAGER and STAFF accounts as needed.
+
+## Main API endpoints
+
+All endpoints except login and health require a valid Bearer JWT. Permissions apply as shown above.
+
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| POST | `/api/items` | Creates an item and returns 201 with a `Location` header |
-| GET | `/api/items` | Returns a page of items with 200 |
-| GET | `/api/items/{id}` | Returns an item with 200 |
-| PUT | `/api/items/{id}` | Updates item configuration and returns 200 |
-| DELETE | `/api/items/{id}` | Returns 204 if deleted or 409 if the item has movement or alert history |
+| `POST` | `/api/auth/login` | Authenticate and obtain a JWT |
+| `GET` | `/actuator/health` | Health status |
+| `GET`, `POST` | `/api/items` | Search/list or create items |
+| `GET`, `PUT`, `DELETE` | `/api/items/{id}` | Item details, update, delete |
+| `GET`, `POST` | `/api/movements` | Movement history or idempotent submission |
+| `GET` | `/api/movements/{id}` | Movement status/details |
+| `GET` | `/api/alerts` | Filtered alert history |
+| `GET` | `/api/events/stream` | Authenticated SSE updates |
+| `GET`, `POST` | `/api/users` | List or create employees (ADMIN) |
+| `GET`, `PUT` | `/api/users/{id}` | View or update employee (ADMIN) |
 
-List requests accept `search`, `lowOnly`, `page`, and `size`. Search matches a substring in the SKU or name. The default page is 0 and the default size is 20. Allowed sizes are 1 to 100. Results are sorted by creation time descending, with ID descending as a tie-breaker. A list response has a `content` array and `page` metadata with `size`, `number`, `totalElements`, and `totalPages`.
+The application also exposes movement CSV export and alert retry operations. For their exact paths and request formats, consult the source controllers and the milestone guides rather than assuming routes from this overview.
+
+### API examples
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+
+{"email":"admin@example.com","password":"<your-password>"}
+```
+
+```http
+POST /api/movements
+Authorization: Bearer <accessToken>
+Idempotency-Key: demo-in-001
+Content-Type: application/json
+
+{"itemId":1,"type":"IN","quantity":10,"reference":"PO-1001"}
+```
+
+A new movement returns `201 Created`, initially as `PENDING`, along with a `Location` header. Poll its detail URL to observe the terminal status. Item listings accept `search`, `lowOnly`, `page`, and `size`; movement history supports `itemId`, `type`, `status`, `dateFrom`, `dateTo`, and `createdBy`.
+
+## Large-dataset local testing
+
+The `database/local-seed/` directory contains **local-only** scripts and documentation for generating and inspecting **120,000 additional inventory items** with reproducible SKUs and illustrative, recognizable product names. It is intended for pagination, search, and performance demonstrations.
+
+Consult `database/local-seed/README.md` and the guard/verify scripts **before executing any seed SQL**. Confirm the target is your **local** database, not Render PostgreSQL. Committing seeding scripts to Git **does not automatically load** 120,000 items into production. Do not commit credential files, database backups, or real passwords.
+
+## Testing and quality
 
 ```powershell
-curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/items?search=laptop&lowOnly=true&page=0&size=20"
+# Backend tests and verification (requires correctly configured isolated test DB)
+.\mvnw.cmd clean verify
+
+# PIT mutation analysis — use JDK 21, matching CI
+.\mvnw.cmd test-compile org.pitest:pitest-maven:1.31.1:mutationCoverage
+
+# Frontend checks
+cd frontend
+npm run lint
+npm run test
 ```
 
-Save this example request body as `item.json` for POST or PUT.
+Review `frontend/package.json` for the project's exact type-check and Playwright scripts. Playwright also requires its browser dependencies and configured local services. PostgreSQL integration tests use a **separate disposable test database**; never point test schema creation/drop operations at the development or Render database.
 
-```json
-{
-  "sku": "LAP-01",
-  "name": "Laptop Stand",
-  "unit": "each",
-  "reorderLevel": 5,
-  "reorderQty": 10
-}
-```
+- **JUnit / Mockito / integration tests:** Verify business behavior, API responses, authorization, transactionality, and concurrency.
+- **JaCoCo:** Measures executed lines and branches.
+- **PIT:** Introduces mutations into production code to assess whether tests detect changed behavior; the configured mutation threshold is **60%**.
+- **Vitest / Playwright:** Verify React components and end-to-end user flows.
+- **GitHub Actions / SonarQube Cloud:** Automate build checks and code-quality analysis.
 
-```powershell
-curl.exe -H "Authorization: Bearer $token" -i -H "Content-Type: application/json" --data-binary '@item.json' http://localhost:8082/api/items
-```
+PIT can be significantly slower than normal tests; a run is successful only when Maven completes and reports a passing build. See the project's quality and milestone documentation for report locations and historical metrics.
 
-A successful create returns an item like this.
+## Deployment and configuration
 
-```json
-{
-  "id": 1,
-  "sku": "LAP-01",
-  "name": "Laptop Stand",
-  "unit": "each",
-  "onHand": 0,
-  "reorderLevel": 5,
-  "reorderQty": 10,
-  "lowStock": true,
-  "createdAt": "2026-12-24T10:30:00",
-  "updatedAt": "2026-12-24T10:30:00"
-}
-```
+The frontend and backend are hosted separately on **Render**, with PostgreSQL hosted on Render as well. The repository's GitHub Actions workflows run CI, and services are configured for automatic deployment from `main` **after CI checks pass**. Inspect each service's Render Events if a deployment has not started.
 
-Use the ID returned by POST in subsequent requests.
+**Important production safeguards:**
 
-```powershell
-$id = Read-Host "Item ID"
-curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/items/$id"
-curl.exe -H "Authorization: Bearer $token" -H "Content-Type: application/json" -X PUT --data-binary '@item.json' "http://localhost:8082/api/items/$id"
-curl.exe -H "Authorization: Bearer $token" -i -X DELETE "http://localhost:8082/api/items/$id"
-```
+- Production Hibernate uses `ddl-auto=validate`: schema changes must be applied intentionally **before** deploying code that requires them. For example, a new alert field required `low_stock_alerts.initiator_email VARCHAR(254)`.
+- Do not switch production to `ddl-auto=update` as an ad hoc fix.
+- Keep JWT secrets, database passwords, email credentials, and API tokens in environment settings, never in the repository.
+- The production email notification path uses an HTTP notifier. Local Mailpit and any development tunnel are **not** guaranteed to remain available when the developer's computer is off.
+- Render Free services can sleep when idle; a sleeping backend does not continuously run scheduled background jobs.
+- Local seed scripts and local PostgreSQL records are **not** deployed data migrations.
 
-Invalid requests return 400, missing items return 404, and duplicate SKUs return 409. Here is an example response for an invalid SKU.
+For detailed deployment and design notes, see [the deployment guide](docs/deployment.md), [Milestone 9](docs/milestone-9.md), [Milestone 10](docs/milestone-10.md), and [the performance report](docs/performance.md).
 
-```json
-{
-  "status": 400,
-  "code": "VALIDATION_ERROR",
-  "message": "Invalid item request",
-  "fieldErrors": {
-    "sku": "SKU must contain only uppercase letters, numbers, and hyphens"
-  }
-}
-```
+## Engineering decisions
 
-## Movement API
+- **PostgreSQL-backed queue instead of a separate message broker:** Fewer moving parts for this capstone while retaining durable jobs, leases, and recovery.
+- **Idempotency keys and a unique database constraint:** Protect against duplicate user submissions, retries, and network replay.
+- **Pessimistic item-row locking:** Prevent lost stock updates when multiple workers handle the same item.
+- **Separated claim and processing transactions:** Keep queue claiming brief and validate ownership again before changing stock.
+- **Independent email jobs:** An SMTP or HTTP delivery failure cannot roll back an already-committed inventory movement.
+- **SSE as a notification signal, REST as source of truth:** The frontend refetches authoritative data and tolerates missed events.
 
-| Method | Path | Result |
-| --- | --- | --- |
-| POST | `/api/movements` | Records a movement and queues a job. Returns 201 for a new request or 200 for a matching replay. Both include a `Location` header. |
-| GET | `/api/movements/{id}` | Returns the current movement with 200 or returns 404 |
-| GET | `/api/movements` | Returns history with 200 and the same `content` and `page` format as the item list |
+## Known limitations and future work
 
-Send an `Idempotency-Key` header with every POST. Choose a new key for each distinct business request and reuse the same key when retrying. A matching replay returns the existing movement with its current status and creates no extra job. A different request with the same key returns 409. Keys must contain 1–255 visible ASCII characters without spaces or commas. Missing or invalid keys return 400.
+Email delivery is **at least once** across certain crash windows, so a retry can occasionally produce a duplicate message. SSE has no durable event replay. The current system supports email notifications; Slack integration, refresh tokens, MFA, and self-service password reset are deferred. Versioned database migrations and production-grade secret/network management are logical next improvements.
 
-Create an item first and use its returned ID. This example uses item ID 1.
+## Documentation
 
-```json
-{
-  "itemId": 1,
-  "type": "IN",
-  "quantity": 10,
-  "reference": "PO-1001"
-}
-```
+- [Frontend guide](frontend/README.md)
+- [Deployment guide](docs/deployment.md)
+- [Milestone 9 details](docs/milestone-9.md)
+- [Milestone 10 verification](docs/milestone-10.md)
+- [Performance and query plans](docs/performance.md)
+- [AI-assisted development log](AI_LOG.md) 
 
-For `OUT`, send the same shape with `"type": "OUT"` and a positive quantity. Use a JSON integer for quantity and strings for reason and reference. An `ADJUSTMENT` also requires a direction and a reason.
+---
 
-```json
-{
-  "itemId": 1,
-  "type": "ADJUSTMENT",
-  "quantity": 2,
-  "direction": "DECREASE",
-  "reason": "Physical inventory count"
-}
-```
-
-With a Bearer token, paste either example into Postman as JSON and send the header `Idempotency-Key: stockpilot-test-001`. For curl, save the example as `movement.json`.
-
-```powershell
-curl.exe -H "Authorization: Bearer $token" -i -H "Idempotency-Key: stockpilot-test-001" -H "Content-Type: application/json" --data-binary '@movement.json' http://localhost:8082/api/movements
-```
-
-Repeat the request with the same header to see 200. Change the quantity and send it again to see 409. Fetch the URL from `Location` to see the saved movement, or list matching movements by item, type, and status.
-
-```powershell
-curl.exe -H "Authorization: Bearer $token" "http://localhost:8082/api/movements?itemId=1&type=IN&status=PENDING&page=0&size=20"
-```
-
-All list filters are optional. Results use zero-based pages, default to 20 records, allow at most 100 per page, and sort by creation time and ID from newest to oldest.
-
-- `PENDING` means the movement is queued or waiting for another attempt. The response has no processed timestamp or resulting balance yet.
-- `PROCESSING` means a worker claimed the job.
-- `COMPLETED` includes the processed time and resulting balance.
-- `FAILED` includes the time and reason for terminal failure. Its resulting balance is null.
-
-New movements record the authenticated account ID in `createdBy`. Historical identities remain in movement history. An item with any movement history, including pending movements, cannot be deleted.
-
-## Background worker
-
-The application starts the worker by default. The worker polls PostgreSQL for due `PROCESS_MOVEMENT` and `SEND_ALERT` jobs. A short transaction uses `SELECT ... FOR UPDATE SKIP LOCKED` to claim the earliest available job of each type and skip locked rows. Claiming increments `attempts` and sets `lease_until`. The attempt number identifies that lease.
-
-The processing transaction locks the job and checks its attempt and lease, then locks the movement and item. It applies the movement to the current confirmed balance and commits the item, movement, and job updates together. A completed movement keeps its original balance and timestamp even if another job references it.
-
-Insufficient stock and stock overflow fail immediately. Unexpected processing failures roll back the stock transaction. A separate transaction records a safe error and schedules the job after an exponential delay. With the default settings, retries become due after one second and then two seconds. The third failed attempt is terminal. If a worker exits before recording a result, a later poll recovers the expired lease using the same retry limit. Recovery updates the job and movement status without changing stock.
-
-Choose a lease long enough for ordinary claim-to-processing delays. Longer leases increase recovery time after a crash. If a processing transaction already holds the job lock when its lease expires, recovery skips that row until the lock is released. An old attempt cannot write after a newer claim has been issued. Run worker instances with synchronized clocks and the same time zone because the existing database timestamps use local time.
-
-| Property | Default | What it controls |
-| --- | --- | --- |
-| `stockpilot.worker.enabled` | `true` | Starts automatic polling |
-| `stockpilot.worker.poll-interval-ms` | `1000` | Delay after each poll |
-| `stockpilot.worker.batch-size` | `10` | Maximum recoveries and maximum attempts per job type in each poll |
-| `stockpilot.worker.max-attempts` | `3` | Total attempts per job, including the first (valid range 1–31) |
-| `stockpilot.worker.initial-retry-delay-ms` | `1000` | Starting delay, doubled on later retries and capped at one hour |
-| `stockpilot.worker.lease-duration-ms` | `30000` | Claim lifetime. Email delivery and its outcome recording should fit in this window. |
-
-Set `STOCKPILOT_WORKER_ENABLED=false` before startup to pause processing on that instance. The API can still queue jobs. Integration tests disable the scheduler and invoke the worker or its transaction services directly.
-
-### Verify in Postman and PostgreSQL
-
-1. Start the backend with the worker enabled. Log in as ADMIN and create an item with a new SKU using its Bearer token.
-2. Send an `IN` movement for that item with quantity 10 and a fresh `Idempotency-Key`. The POST returns `201` and `PENDING`.
-3. Poll the URL in `Location` until it shows `COMPLETED`, `balanceAfter: 10`, and a processed timestamp. Fetch the item and check `onHand: 10`.
-4. Submit an `OUT` movement for quantity 11 with a different key. It should become `FAILED` with an insufficient-stock reason. The item balance should remain 10.
-
-In `psql`, replace 123 with the movement ID from Postman and run the query for either movement.
-
-```sql
-\set movement_id 123
-SELECT m.id, m.status AS movement_status, m.balance_after, m.failure_reason,
-       i.on_hand, j.status AS job_status, j.attempts, j.lease_until, j.last_error
-FROM stock_movements m
-JOIN items i ON i.id = m.item_id
-JOIN background_jobs j ON j.reference_id = m.id AND j.type = 'PROCESS_MOVEMENT'
-WHERE m.id = :movement_id;
-```
-
-## Low-stock alerts
-
-Stock is low when `onHand < reorderLevel`. A successful movement that leaves stock low starts an episode if the item has no active episode. Further movements in the same episode leave the existing alert alone. At reorder level 10, balances of 20 → 5 → 3 → 10 → 8 produce two alerts, one at 5 and another at 8. Equality ends the episode.
-
-Item creation and failed movements produce no alerts. A configuration edit starts an episode if its new threshold changes the item from normal to low. Lowering the threshold to or below confirmed stock resets the episode. Configuration edits and stock movements take the same item row lock. A new alert and its `SEND_ALERT` job commit together with the item update. History keeps the SKU, product name, stock, threshold, and suggested reorder quantity as they were when the alert was created.
-
-The email worker prepares the message in a short transaction, sends it without holding database locks, and records `SENT` only after SMTP accepts it. A transient failure leaves the alert `QUEUED` during exponential backoff. Exhausted retries or definite address, authentication, or message preparation errors mark the alert and job `FAILED` with a safe error summary. SMTP availability affects delivery status. The inventory health check remains independent.
-
-Email delivery is at-least-once across the crash window after SMTP acceptance and before the database records `SENT`. A retry can send another copy in that window. Attempts are bounded, so a persistently unavailable provider can still leave the alert failed. A job for an alert already marked `SENT` completes without sending again.
-
-### Start Mailpit and verify in Postman
-
-1. Run `docker compose up -d mailpit`. The Compose service binds SMTP port 1025 and the web inbox on port 8025 to loopback. [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/)
-2. Start the backend with automatic polling enabled. In Postman, log in as ADMIN and use its Bearer token.
-3. Create an item with reorder level 10 and reorder quantity 30. Submit an `IN` movement of 20 and wait for completion. Submit an `OUT` movement of 15 with a different idempotency key.
-4. Poll `GET /api/alerts?itemId=<id>` for `SENT`. Open the [local Mailpit inbox](http://localhost:8025) and verify the message includes the SKU, stock 5, reorder level 10, and suggested reorder quantity 30.
-
-| Setting | Local default |
-| --- | --- |
-| `SPRING_MAIL_HOST` | `localhost` |
-| `SPRING_MAIL_PORT` | `1025` |
-| `STOCKPILOT_ALERT_FROM` | `stockpilot@example.test` |
-| `STOCKPILOT_ALERT_RECIPIENT` | `inventory@example.test` |
-
-Mailpit captures mail locally. Its SMTP connection uses no login. When configuring another SMTP host, provide `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD` through the environment and supply the appropriate `spring.mail.properties[mail.smtp.auth]` and `spring.mail.properties[mail.smtp.starttls.enable]` settings. The local connection, read, and write timeouts default to 3 seconds each. [Spring Boot email configuration](https://docs.spring.io/spring-boot/reference/io/email.html)
-
-### Alert history
-
-`GET /api/alerts` returns the same paginated shape as item and movement history. It supports optional `itemId`, `status`, `channel`, `page`, and `size` filters, defaults to page 0 and size 20, and allows up to 100 rows per page. Newest creation time and ID come first. For example, use `/api/alerts?itemId=1&status=SENT&channel=EMAIL&page=0&size=20`.
-
-The response includes snapshots, delivery status, and a safe error summary. Recipient addresses stay out of the API. Only ADMIN and MANAGER accounts can read alert history.
-
-## Run the tests and build
-
-The unit tests use JUnit and Mockito. The integration tests use a dedicated PostgreSQL database named `stockpilot_test` and keep the security filters enabled for MockMvc. They exercise concurrent job claims, stock locking, retries, expired leases, and rollback at commit. The integration tests create and drop their tables. Use a disposable database.
-
-For a local PostgreSQL server, create `stockpilot_test`, then set `STOCKPILOT_TEST_DB_PORT`, `STOCKPILOT_TEST_DB_USER`, and `STOCKPILOT_TEST_DB_PASSWORD` to its port and test-role credentials. The defaults are port `5433`, user `postgres`, and the local `DB_PASSWORD` value if set. Tests generate their own JWT key.
-
-```powershell
-.\mvnw.cmd test
-.\mvnw.cmd package
-```
-
-## Live updates in the React frontend
-
-`GET /api/events/stream` opens a Server-Sent Events (SSE) connection. React uses Fetch via `@microsoft/fetch-event-source` because native `EventSource` cannot set an `Authorization` header. The existing Spring Security JWT checks authorize the Bearer header. The URL contains only the stream path.
-
-| Event | Sent when | Roles |
-| --- | --- | --- |
-| `movement.updated` | A movement is queued, starts processing, retries, completes, or fails | ADMIN, STAFF, MANAGER |
-| `stock.updated` | Confirmed stock changes or an item is created, edited, or deleted | ADMIN, STAFF, MANAGER |
-| `alert.created` | A new low-stock alert is recorded | ADMIN, MANAGER |
-| `alert.updated` | Alert delivery is marked sent or failed | ADMIN, MANAGER |
-
-Each message contains the entity ID, type, UTC timestamp, and applicable status. Alert messages are filtered on the server, which also checks the account's current role and enabled state before sending them. Spring's after-commit listener hands notifications to a bounded sender. A rolled-back transaction produces no message. Socket writes run separately from the PostgreSQL movement and email queues.
-
-The browser opens one stream per authenticated tab and aborts it on logout, token changes, or session expiry. The server sends a heartbeat every 15 seconds and renews the stream after at most two minutes or at JWT expiry, whichever comes first. It allows up to eight streams per account and 64 per instance. Temporary failures retry with delays from one to 30 seconds. A rejected JWT ends the session.
-
-On connection and reconnection, TanStack Query refreshes the relevant REST data. Each named event also refreshes its resource. The movement result panel keeps its bounded polling fallback. SSE is a best-effort, in-memory signal from one application instance. It has no replay log. Refreshing the page loads current data through REST even if events were missed.
-
-### Verify locally
-
-1. Start PostgreSQL and Spring Boot with the worker enabled. Run `docker compose up -d mailpit` for local email capture.
-2. In `frontend/`, run `npm install` and `npm run dev`. Configure `VITE_API_BASE_URL` if Spring Boot uses a nondefault port.
-3. Sign in separately in two tabs. Open Inventory in one tab. With the other, record an IN to bring an item above its reorder level, then an OUT to bring it below. Watch Inventory change without refreshing, check Low-Stock Alerts as ADMIN or MANAGER, and open the Mailpit inbox at `http://localhost:8025`.
-4. Take the Inventory tab offline temporarily using Chrome DevTools, then restore its connection. The live indicator reconnects and Inventory refetches. Sign in as STAFF to check stock access and the absence of alert navigation and alert frames.
-
-For the code-reading order, start with the [frontend guide](frontend/README.md#read-the-code-in-this-order).
-
-## Milestone 9 features and verification
-
-ADMIN and MANAGER can queue another delivery attempt for a failed email on the Alerts page. Movement History supports date and employee ID filters and a CSV export of every matching movement. See the [Milestone 9 guide](docs/milestone-9.md) for retry guarantees, workflow details, coverage and mutation results, and Windows commands for the browser suite.
-
-## Milestone 10 delivery and performance
-
-See the [Milestone 10 verification report](docs/milestone-10.md) for results and the file-reading order. The [deployment guide](docs/deployment.md) covers the isolated Docker Compose demo, GitHub Actions, Render configuration, rollback, and AWS architecture. The [performance report](docs/performance.md) includes the 120,000-movement benchmark and query plans.
-
-## Deferred work
-
-EMAIL is the supported delivery channel. SLACK is reserved for future delivery. Refresh tokens, MFA, and self-service password reset are deferred.
+**StockPilot** — A Growfin internship capstone demonstrating reliable full-stack engineering, asynchronous processing, concurrency safety, automated testing, and deployment.
