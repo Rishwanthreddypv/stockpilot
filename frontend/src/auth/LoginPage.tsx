@@ -48,18 +48,39 @@ export function LoginPage() {
       <Group gap={0} align="stretch" wrap="nowrap">
         <Stack className="login-aside" visibleFrom="sm" justify="space-between" p={36} gap="xl">
           <Brand />
-          <div><Title order={2} size={32} lh={1.15}>Inventory workspace</Title>
-            <Text mt="md" c="teal.1">Track stock, review movements, and act on low inventory.</Text></div>
+          <div>
+            <Title order={2} size={32} lh={1.15}>Inventory workspace</Title>
+            <Text mt="md" c="teal.1">Track stock, review movements, and act on low inventory.</Text>
+          </div>
           <Text size="sm" c="teal.1">Stock management and low-stock alerts</Text>
         </Stack>
         <Stack className="login-form" p={{ base: 'lg', sm: 36 }} gap="lg">
-          <Box hiddenFrom="sm"><Brand /></Box>
-          <div><Title order={1}>Sign in</Title><Text c="dimmed" mt={5}>Use your StockPilot employee account.</Text></div>
+          <Box hiddenFrom="sm">
+            <Brand />
+          </Box>
+          <div>
+            <Title order={1}>Sign in</Title>
+            <Text c="dimmed" mt={5}>Use your StockPilot employee account.</Text>
+          </div>
           {expired && <Text role="status" c="orange.9" size="sm">Your session ended. Sign in again to continue.</Text>}
           {error != null && <ErrorState error={error} />}
           <form onSubmit={submit} noValidate>
-            <Stack><TextInput label="Work email" autoComplete="username" type="email" placeholder="you@example.com" required {...form.getInputProps('email')} />
-              <PasswordInput label="Password" placeholder="Enter your password" autoComplete="current-password" required {...form.getInputProps('password')} />
+            <Stack>
+              <TextInput
+                label="Work email"
+                autoComplete="username"
+                type="email"
+                placeholder="you@example.com"
+                required
+                {...form.getInputProps('email')}
+              />
+              <PasswordInput
+                label="Password"
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                required
+                {...form.getInputProps('password')}
+              />
               <Button type="submit" loading={loading} fullWidth>Sign in</Button>
             </Stack>
           </form>

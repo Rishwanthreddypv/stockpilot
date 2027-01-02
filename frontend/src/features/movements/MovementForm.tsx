@@ -62,36 +62,75 @@ export function MovementForm() {
   });
 
   return <Stack gap="lg">
-    <PageHeader title="Stock Movements" description="Record incoming or outgoing stock and track the processing result."
-      action={<Button variant="default" component={Link} to="/movements">Movement history</Button>} />
+    <PageHeader
+      title="Stock Movements"
+      description="Record incoming or outgoing stock and track the processing result."
+      action={<Button variant="default" component={Link} to="/movements">Movement history</Button>}
+    />
     <SimpleGrid cols={{ base: 1, lg: 2 }}>
-      <Paper withBorder p="lg"><Stack gap="md">
-        <Title order={2} size="h4">Record a movement</Title>
-        {create.isError && <ErrorState error={create.error} />}
-        {uncertain && <Alert color="yellow" title="Submission outcome unknown">
+      <Paper withBorder p="lg">
+        <Stack gap="md">
+          <Title order={2} size="h4">Record a movement</Title>
+          {create.isError && <ErrorState error={create.error} />}
+          {uncertain && <Alert color="yellow" title="Submission outcome unknown">
           Retry with the same values to reuse the original submission key. Check history before recording a separate movement.
         </Alert>}
-        <form onSubmit={submit} noValidate><Stack>
-          <ItemLookup required disabled={create.isPending} value={form.values.itemId} onChange={(value) => form.setFieldValue('itemId', value)} error={form.errors.itemId} />
-          <SimpleGrid cols={{ base: 1, xs: 2 }}>
-            <Select label="Movement type" required allowDeselect={false}
-              data={[{ value: 'IN', label: 'IN — Receive stock' }, { value: 'OUT', label: 'OUT — Remove stock' },
+          <form onSubmit={submit} noValidate>
+            <Stack>
+              <ItemLookup
+                required
+                disabled={create.isPending}
+                value={form.values.itemId}
+                onChange={(value) => form.setFieldValue('itemId', value)}
+                error={form.errors.itemId}
+              />
+              <SimpleGrid cols={{ base: 1, xs: 2 }}>
+                <Select
+                  label="Movement type"
+                  required
+                  allowDeselect={false}
+                  data={[{ value: 'IN', label: 'IN — Receive stock' }, { value: 'OUT', label: 'OUT — Remove stock' },
                 ...(adjustmentAllowed ? [{ value: 'ADJUSTMENT', label: 'ADJUSTMENT — Correct stock' }] : [])]}
-              {...form.getInputProps('type')} />
-            <NumberInput label="Quantity" required min={1} allowDecimal={false} {...form.getInputProps('quantity')} />
-          </SimpleGrid>
-          {form.values.type === 'ADJUSTMENT' && <>
-            <Select label="Direction" required data={['INCREASE', 'DECREASE']} {...form.getInputProps('direction')} />
-            <Textarea label="Reason" required maxLength={500} {...form.getInputProps('reason')} />
-          </>}
-          <TextInput label="Reference" description="Optional purchase order, shipment, or internal reference." maxLength={255} {...form.getInputProps('reference')} />
-          <Group justify="flex-end"><Button type="submit" loading={create.isPending}>{uncertain ? 'Retry movement' : 'Submit movement'}</Button></Group>
-        </Stack></form>
-      </Stack></Paper>
-      {tracking ? <MovementTracker key={tracking.id} initial={tracking} /> :
-        <Paper withBorder p="lg"><Title order={2} size="h4">Processing status</Title>
-          <Text c="dimmed" size="sm" mt="sm">Your submitted movement will appear here. Confirmed inventory changes after the worker completes it.</Text>
-        </Paper>}
+                  {...form.getInputProps('type')}
+                />
+                <NumberInput
+                  label="Quantity"
+                  required
+                  min={1}
+                  allowDecimal={false}
+                  {...form.getInputProps('quantity')}
+                />
+              </SimpleGrid>
+              {form.values.type === 'ADJUSTMENT' && <>
+                <Select
+                  label="Direction"
+                  required
+                  data={['INCREASE', 'DECREASE']}
+                  {...form.getInputProps('direction')}
+                />
+                <Textarea label="Reason" required maxLength={500} {...form.getInputProps('reason')} />
+              </>}
+              <TextInput
+                label="Reference"
+                description="Optional purchase order, shipment, or internal reference."
+                maxLength={255}
+                {...form.getInputProps('reference')}
+              />
+              <Group justify="flex-end">
+                <Button type="submit" loading={create.isPending}>{uncertain ? 'Retry movement' : 'Submit movement'}</Button>
+              </Group>
+            </Stack>
+          </form>
+        </Stack>
+      </Paper>
+      {
+        tracking
+          ? <MovementTracker key={tracking.id} initial={tracking} />
+          : <Paper withBorder p="lg">
+            <Title order={2} size="h4">Processing status</Title>
+            <Text c="dimmed" size="sm" mt="sm">Your submitted movement will appear here. Confirmed inventory changes after the worker completes it.</Text>
+          </Paper>
+      }
     </SimpleGrid>
   </Stack>;
 }
@@ -123,15 +162,21 @@ export function MovementTracker({ initial, duration = 60_000, interval = 2_000 }
     return () => window.clearTimeout(timer);
   }, [duration]);
 
-  return <Paper withBorder p="lg"><Stack>
-    <Group justify="space-between"><Title order={2} size="h4">Movement #{initial.id}</Title><StatusBadge status={movement.data.status} /></Group>
-    <Text size="sm">{movement.data.sku} · {movement.data.type} · {movement.data.quantity} units</Text>
-    {movement.isError && <ErrorState error={movement.error} retry={() => void movement.refetch()} />}
-    {movement.data.status === 'FAILED' && <Alert color="red" title="Movement failed">{movement.data.failureReason ?? 'The worker could not apply this movement.'}</Alert>}
-    {movement.data.status === 'COMPLETED' && <Alert color="teal" title="Stock updated">Confirmed balance after this movement: {movement.data.balanceAfter ?? '—'}.</Alert>}
-    {pending && !movement.isError && <Text c="dimmed" size="sm">{watching ? 'Checking processing status…' : 'Automatic checks paused. Check again or open history.'}</Text>}
-    <Group><Button component={Link} to={'/movements?id=' + initial.id} variant="light">View details</Button>
-      {pending && <Button variant="default" loading={movement.isFetching} onClick={() => void movement.refetch()}>Check status</Button>}
-    </Group>
-  </Stack></Paper>;
+  return <Paper withBorder p="lg">
+    <Stack>
+      <Group justify="space-between">
+        <Title order={2} size="h4">Movement #{initial.id}</Title>
+        <StatusBadge status={movement.data.status} />
+      </Group>
+      <Text size="sm">{movement.data.sku} · {movement.data.type} · {movement.data.quantity} units</Text>
+      {movement.isError && <ErrorState error={movement.error} retry={() => void movement.refetch()} />}
+      {movement.data.status === 'FAILED' && <Alert color="red" title="Movement failed">{movement.data.failureReason ?? 'The worker could not apply this movement.'}</Alert>}
+      {movement.data.status === 'COMPLETED' && <Alert color="teal" title="Stock updated">Confirmed balance after this movement: {movement.data.balanceAfter ?? '—'}.</Alert>}
+      {pending && !movement.isError && <Text c="dimmed" size="sm">{watching ? 'Checking processing status…' : 'Automatic checks paused. Check again or open history.'}</Text>}
+      <Group>
+        <Button component={Link} to={'/movements?id=' + initial.id} variant="light">View details</Button>
+        {pending && <Button variant="default" loading={movement.isFetching} onClick={() => void movement.refetch()}>Check status</Button>}
+      </Group>
+    </Stack>
+  </Paper>;
 }

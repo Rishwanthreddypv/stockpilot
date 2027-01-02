@@ -1,6 +1,9 @@
+
 package com.growfin.stockpilot.alert;
 
 import com.growfin.stockpilot.item.Item;
+import com.growfin.stockpilot.user.AppUserRepository;
+import com.growfin.stockpilot.user.UserRole;
 import com.growfin.stockpilot.events.StockEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import com.growfin.stockpilot.job.BackgroundJob;
@@ -24,27 +27,89 @@ public class LowStockAlertService {
     private final LowStockAlertRepository alerts;
     private final BackgroundJobRepository jobs;
     private final AlertSettings settings;
+    private final AppUserRepository users;
     private final ApplicationEventPublisher events;
 
-    public LowStockAlertService(LowStockAlertRepository alerts, BackgroundJobRepository jobs, AlertSettings settings,
-                                ApplicationEventPublisher events) {
+    public LowStockAlertService(
+            LowStockAlertRepository alerts,
+            BackgroundJobRepository jobs,
+            AlertSettings settings,
+            AppUserRepository users,
+            ApplicationEventPublisher events) {
+
         this.alerts = alerts;
         this.jobs = jobs;
         this.settings = settings;
+        this.users = users;
         this.events = events;
     }
 
-    // The caller owns the item row lock. MANDATORY keeps the alert, job, and item update in its transaction.
     @Transactional(propagation = Propagation.MANDATORY)
     public void updateEpisode(Item item, boolean allowNewEpisode) {
-        // Equality is enough stock. Reset the flag so the next drop can raise a new alert.
+        updateEpisode(item, allowNewEpisode, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void updateEpisode(
+            Item item,
+            boolean allowNewEpisode,
+            String createdBy) {
+
         if (item.getOnHand() >= item.getReorderLevel()) {
             item.setLowStockActive(false);
-        } else if (allowNewEpisode && !item.isLowStockActive()) {
-            LowStockAlert alert = alerts.save(new LowStockAlert(item, settings.recipient()));
-            jobs.save(new BackgroundJob(JobType.SEND_ALERT, alert.getId()));
+        }
+        else if (allowNewEpisode && !item.isLowStockActive()) {
+
+            // Find the employee who created the movement.
+            String actorEmail = settings.from();
+
+            if (createdBy != null) {
+                try {
+                    actorEmail = users.findById(
+                            Long.parseLong(createdBy)
+                    )
+                    .map(user -> user.getEmail())
+                    .orElse(settings.from());
+
+                } catch (NumberFormatException ignored) {
+                    // Fallback for non-numeric creator IDs.
+                }
+            }
+
+            // Find an enabled ADMIN.
+            String recipient = users
+                    .findFirstByRoleAndEnabledTrueOrderByIdAsc(
+                            UserRole.ADMIN
+                    )
+                    .map(user -> user.getEmail())
+                    .orElse(settings.recipient());
+
+            // Save the alert with its sender and recipient.
+            LowStockAlert alert = alerts.save(
+                    new LowStockAlert(
+                            item,
+                            recipient,
+                            actorEmail
+                    )
+            );
+
+            // Create a separate background email job.
+            jobs.save(
+                    new BackgroundJob(
+                            JobType.SEND_ALERT,
+                            alert.getId()
+                    )
+            );
+
             item.setLowStockActive(true);
-            events.publishEvent(new StockEvent(StockEvent.Type.ALERT_CREATED, alert.getId(), alert.getStatus()));
+
+            events.publishEvent(
+                    new StockEvent(
+                            StockEvent.Type.ALERT_CREATED,
+                            alert.getId(),
+                            alert.getStatus()
+                    )
+            );
         }
     }
 
@@ -54,27 +119,90 @@ public class LowStockAlertService {
 
     @Transactional
     public void retry(Long id, String requestedBy) {
-        // Serialize retries on the alert row. Leave the old job and its attempt history intact.
+
         LowStockAlert alert = alerts.findForUpdate(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Alert was not found"));
-        if (alert.getChannel() != AlertChannel.EMAIL || alert.getStatus() != AlertStatus.FAILED
-                || jobs.existsByTypeAndReferenceIdAndStatusIn(JobType.SEND_ALERT, id,
-                        List.of(JobStatus.PENDING, JobStatus.PROCESSING))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only failed email alerts without active delivery can be retried");
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Alert was not found"
+                        )
+                );
+
+        if (alert.getChannel() != AlertChannel.EMAIL
+                || alert.getStatus() != AlertStatus.FAILED
+                || jobs.existsByTypeAndReferenceIdAndStatusIn(
+                        JobType.SEND_ALERT,
+                        id,
+                        List.of(
+                                JobStatus.PENDING,
+                                JobStatus.PROCESSING
+                        )
+                )) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only failed email alerts without active delivery can be retried"
+            );
         }
+
         alert.requeue();
-        jobs.save(new BackgroundJob(JobType.SEND_ALERT, id, requestedBy));
-        events.publishEvent(new StockEvent(StockEvent.Type.ALERT_UPDATED, id, alert.getStatus()));
+
+        jobs.save(
+                new BackgroundJob(
+                        JobType.SEND_ALERT,
+                        id,
+                        requestedBy
+                )
+        );
+
+        events.publishEvent(
+                new StockEvent(
+                        StockEvent.Type.ALERT_UPDATED,
+                        id,
+                        alert.getStatus()
+                )
+        );
     }
 
     @Transactional(readOnly = true)
-    public Page<AlertResponse> list(Long itemId, AlertStatus status, AlertChannel channel, int page, int size) {
+    public Page<AlertResponse> list(
+            Long itemId,
+            AlertStatus status,
+            AlertChannel channel,
+            int page,
+            int size) {
+
         if ((long) page * size > Integer.MAX_VALUE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Page is too far into the result set");
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Page is too far into the result set"
+            );
         }
-        return alerts.search(itemId, status, channel, PageRequest.of(page, size, Sort.Direction.DESC, "createdAt", "id"))
-                .map(alert -> new AlertResponse(alert.getId(), alert.getItem().getId(), alert.getSku(),
-                        alert.getItemName(), alert.getOnHand(), alert.getReorderLevel(), alert.getReorderQty(),
-                        alert.getChannel(), alert.getStatus(), alert.getLastError(), alert.getCreatedAt(), alert.getSentAt()));
+
+        return alerts.search(
+                itemId,
+                status,
+                channel,
+                PageRequest.of(
+                        page,
+                        size,
+                        Sort.Direction.DESC,
+                        "createdAt",
+                        "id"
+                )
+        ).map(alert -> new AlertResponse(
+                alert.getId(),
+                alert.getItem().getId(),
+                alert.getSku(),
+                alert.getItemName(),
+                alert.getOnHand(),
+                alert.getReorderLevel(),
+                alert.getReorderQty(),
+                alert.getChannel(),
+                alert.getStatus(),
+                alert.getLastError(),
+                alert.getCreatedAt(),
+                alert.getSentAt()
+        ));
     }
 }

@@ -1,3 +1,4 @@
+
 package com.growfin.stockpilot.user;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,8 +16,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
     long countByRoleAndEnabledTrue(UserRole role);
 
-    // Bootstrap and account updates use this same transaction-scoped PostgreSQL lock.
-    // It makes the "count remaining admins, then update" check safe across application instances.
-    @Query(value = "select 1 from pg_advisory_xact_lock(20816061)", nativeQuery = true)
+    // Find an enabled ADMIN to receive low-stock emails.
+    Optional<AppUser> findFirstByRoleAndEnabledTrueOrderByIdAsc(
+            UserRole role
+    );
+
+    @Query(
+        value = "select 1 from pg_advisory_xact_lock(20816061)",
+        nativeQuery = true
+    )
     int lockAccountChanges();
 }

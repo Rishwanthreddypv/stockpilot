@@ -12,14 +12,18 @@ import { Employees } from './features/users/Employees';
 export function App() {
   return <Routes>
     <Route path="/login" element={<LoginPage />} />
-    <Route element={<RequireAuth />}> 
+    <Route element={<RequireAuth />}>
       <Route element={<AppLayout />}>
         <Route index element={<Dashboard />} />
         <Route path="inventory" element={<Inventory />} />
         <Route path="movements/new" element={<MovementForm />} />
         <Route path="movements" element={<MovementHistory />} />
-        <Route element={<RequireAuth roles={['ADMIN', 'MANAGER']} />}><Route path="alerts" element={<Alerts />} /></Route>
-        <Route element={<RequireAuth roles={['ADMIN']} />}><Route path="employees" element={<Employees />} /></Route>
+        <Route element={<RequireAuth roles={['ADMIN', 'MANAGER']} />}>
+          <Route path="alerts" element={<Alerts />} />
+        </Route>
+        <Route element={<RequireAuth roles={['ADMIN']} />}>
+          <Route path="employees" element={<Employees />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Route>

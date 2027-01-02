@@ -12,6 +12,8 @@ import java.util.Optional;
 
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,5 +43,26 @@ class MovementWorkerTests {
         calls.verify(queue).recordTechnicalFailure(first);
         calls.verify(queue).claimNext(JobType.PROCESS_MOVEMENT);
         calls.verify(processor).process(second);
+    }
+
+    @Test
+    void scheduledPollBoundsRecoveryAndContinuesWhenRecordingFailureAlsoFails() {
+        var worker = new MovementWorker(queue, processor, delivery, new WorkerSettings(2, 3, 1000, 30000));
+        var stock = new JobClaim(1L, 1);
+        var email = new JobClaim(2L, 1);
+        when(queue.recoverNext(JobType.PROCESS_MOVEMENT)).thenReturn(true);
+        when(queue.claimNext(JobType.PROCESS_MOVEMENT)).thenReturn(Optional.of(stock), Optional.empty());
+        when(queue.claimNext(JobType.SEND_ALERT)).thenReturn(Optional.of(email), Optional.empty());
+        doThrow(new TransientDataAccessResourceException("Processing lost the connection")).when(processor).process(stock);
+        doThrow(new TransientDataAccessResourceException("Recording failure also lost the connection"))
+                .when(queue).recordTechnicalFailure(stock);
+
+        new MovementSchedule(worker).poll();
+
+        verify(queue, times(2)).recoverNext(JobType.PROCESS_MOVEMENT);
+        var calls = inOrder(processor, queue, delivery);
+        calls.verify(processor).process(stock);
+        calls.verify(queue).recordTechnicalFailure(stock);
+        calls.verify(delivery).deliver(email);
     }
 }

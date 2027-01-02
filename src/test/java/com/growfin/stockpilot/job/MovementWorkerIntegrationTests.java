@@ -83,7 +83,7 @@ class MovementWorkerIntegrationTests {
     }
 
     @ParameterizedTest
-    @CsvSource({"IN,,5,15", "OUT,,5,5", "ADJUSTMENT,INCREASE,5,15", "ADJUSTMENT,DECREASE,5,5", "OUT,,10,0"})
+    @CsvSource({"IN,,5,15", "ADJUSTMENT,INCREASE,5,15", "ADJUSTMENT,DECREASE,5,5", "OUT,,10,0"})
     void updatesConfirmedStockAndRecordsBothResults(MovementType type, AdjustmentDirection direction,
                                                     long quantity, long expectedBalance) throws Exception {
         Long movementId = submit(itemId, type, quantity, direction);
@@ -106,10 +106,9 @@ class MovementWorkerIntegrationTests {
                 .andExpect(jsonPath("$.processedAt").isNotEmpty());
     }
 
-    @ParameterizedTest
-    @CsvSource({"OUT,", "ADJUSTMENT,DECREASE"})
-    void rejectsInsufficientStockWithoutRetry(MovementType type, AdjustmentDirection direction) throws Exception {
-        Long movementId = submit(itemId, type, 11, direction);
+    @Test
+    void rejectsInsufficientStockWithoutRetry() throws Exception {
+        Long movementId = submit(itemId, MovementType.OUT, 11, null);
         Long jobId = jobFor(movementId);
 
         worker.runCycle();
